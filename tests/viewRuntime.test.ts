@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as format from "../src/format/v2.ts";
+import * as mediaUrl from "../src/layout/mediaUrl.ts";
 import * as model from "../src/layout/model.ts";
 import * as rowGeometry from "../src/layout/rowGeometry.ts";
 import * as projections from "../src/layout/viewProjection.ts";
@@ -128,9 +129,9 @@ test("Markdown completion wakes its pane after installing rendered or failed sta
   let resolve!: () => void;
   const rendering = new Promise<void>((done, fail) => { resolve = done; reject = fail; });
   const module = await mockedModule<{ renderLayout(el: unknown, options: unknown): object; layoutRenderState(root: object): string; layoutIsRendered(root: object): boolean }>(new URL("../src/view/layoutView.ts", import.meta.url), {
-    obsidian: { MarkdownRenderer: { render: () => rendering } }, "../format/v2.ts": format, "../layout/model.ts": model, "../layout/rowGeometry.ts": rowGeometry, "../layout/viewProjection.ts": projections,
+    obsidian: { MarkdownRenderer: { render: () => rendering } }, "../format/v2.ts": format, "../layout/mediaUrl.ts": mediaUrl, "../layout/model.ts": model, "../layout/rowGeometry.ts": rowGeometry, "../layout/viewProjection.ts": projections,
     "../markdown/textColumns.ts": textColumns, "./videoSource.ts": {}, "./excalidraw.ts": {}, "./pdfRegion.ts": {}, "./webEmbed.ts": {},
-    "./crossrefView.ts": { numbered: (text: string) => text, markCaptions() {} }, "./media.ts": {}, "./mediaControls.ts": {}, "./messages.ts": {},
+    "./crossrefView.ts": { numbered: (text: string) => text, markCaptions() {} }, "./media.ts": {}, "./mediaControls.ts": {}, "./mediaRefresh.ts": { liveMediaUrl: (url: string) => url, trackLiveMedia: () => () => {} }, "./messages.ts": {},
   }, { console: { error: (...args: unknown[]) => errors.push(args) } });
   renderState = root => module.layoutRenderState(root);
   const block = format.findV2Blocks(['<!-- vml {"v":2,"type":"text"} -->', 'Text', '<!-- /vml -->'])[0];
@@ -197,9 +198,9 @@ async function diagramHarness(render = () => Promise.resolve()) {
   }
   const module = await mockedModule<{ renderLayout(el: unknown, options: unknown): ElementStub; layoutRenderState(root: object): string;
     applySizing(root: object, model: model.LayoutModel): void }>(new URL("../src/view/layoutView.ts", import.meta.url), {
-    obsidian: { MarkdownRenderer: { render } }, "../format/v2.ts": format, "../layout/model.ts": model, "../layout/rowGeometry.ts": rowGeometry,
+    obsidian: { MarkdownRenderer: { render } }, "../format/v2.ts": format, "../layout/mediaUrl.ts": mediaUrl, "../layout/model.ts": model, "../layout/rowGeometry.ts": rowGeometry,
     "../layout/viewProjection.ts": projections, "../markdown/textColumns.ts": textColumns,
-    "./crossrefView.ts": { numbered: (text: string) => text, markCaptions() {} }, "./media.ts": {}, "./mediaControls.ts": {}, "./videoSource.ts": {}, "./messages.ts": {}, "./excalidraw.ts": {}, "./pdfRegion.ts": {}, "./webEmbed.ts": {},
+    "./crossrefView.ts": { numbered: (text: string) => text, markCaptions() {} }, "./media.ts": {}, "./mediaControls.ts": {}, "./mediaRefresh.ts": { liveMediaUrl: (url: string) => url, trackLiveMedia: () => () => {} }, "./videoSource.ts": {}, "./messages.ts": {}, "./excalidraw.ts": {}, "./pdfRegion.ts": {}, "./webEmbed.ts": {},
   });
   const create = (name: string, mixed = false) => {
     const cleanup: Array<() => void> = [];
@@ -328,10 +329,20 @@ async function mediaLayoutHarness(resolved: Record<string, string | null>) {
       return child;
     }
     getAttribute(name: string): string | null { return this.attrs[name] ?? null; }
+    setAttribute(name: string, value: string): void {
+      this.attrs[name] = value;
+      if (name.startsWith("data-")) this.dataset[name.slice(5)] = value;
+    }
     addEventListener(name: string, fn: () => void): void {
       const list = this.listeners.get(name) ?? [];
       list.push(fn);
       this.listeners.set(name, list);
+    }
+    removeEventListener(name: string, fn: () => void): void {
+      const list = this.listeners.get(name);
+      if (!list) return;
+      const idx = list.indexOf(fn);
+      if (idx >= 0) list.splice(idx, 1);
     }
     fire(name: string): void {
       for (const fn of [...(this.listeners.get(name) ?? [])]) fn();
@@ -364,6 +375,7 @@ async function mediaLayoutHarness(resolved: Record<string, string | null>) {
   }>(new URL("../src/view/layoutView.ts", import.meta.url), {
     obsidian: { MarkdownRenderer: { render: () => Promise.resolve() } },
     "../format/v2.ts": format,
+    "../layout/mediaUrl.ts": mediaUrl,
     "../layout/model.ts": model,
     "../layout/rowGeometry.ts": rowGeometry,
     "../layout/viewProjection.ts": projections,
@@ -376,6 +388,7 @@ async function mediaLayoutHarness(resolved: Record<string, string | null>) {
       },
     },
     "./mediaControls.ts": { isolateMediaControls() {} },
+    "./mediaRefresh.ts": { liveMediaUrl: (url: string) => url, trackLiveMedia: () => () => {} },
     "./videoSource.ts": videoSource,
     "./messages.ts": { t: (key: string) => key },
     "./excalidraw.ts": {},
@@ -530,4 +543,33 @@ test("mixed, missing, and unloaded multi-item rows clear proportioned classes an
   const fallbackGrows = pair.root.querySelectorAll(".vml-item").map(item => Number(item.props["--vml-grow"]));
   assert.ok(Math.abs(fallbackGrows[0] - 4 / 3) < 1e-9);
   assert.ok(Math.abs(fallbackGrows[1] - 2 / 3) < 1e-9);
+});
+
+test("live image and video listeners survive repeated in-place reloads without { once: true }", async () => {
+  const { render } = await mediaLayoutHarness({
+    "photo.png": "app://vault/photo.png",
+    "clip.mp4": "app://vault/clip.mp4",
+  });
+  const rendered = render([
+    '<!-- vml {"v":2,"rows":[{"height":220}]} -->',
+    "![[photo.png]] ![[clip.mp4]]",
+    "<!-- /vml -->",
+  ]);
+  const [img, video] = rendered.root.querySelectorAll(".vml-item__media");
+  const row = rendered.root.querySelector(".vml-row")!;
+  const frames = rendered.root.querySelectorAll(".vml-media-frame");
+
+  img.complete = true; img.naturalWidth = 1600; img.naturalHeight = 900; img.fire("load");
+  video.readyState = 1; video.videoWidth = 900; video.videoHeight = 900; video.fire("loadedmetadata");
+  assert.ok(Math.abs(Number(frames[0].props["--vml-frame-ratio"]) - 16 / 9) < 1e-9);
+
+  // External plugin (e.g. Image Converter) reloads img.src in-place with new rotated dimensions.
+  img.setAttribute("src", "app://vault/photo.png?1730000000");
+  img.naturalWidth = 900; img.naturalHeight = 1600;
+  img.fire("load");
+
+  const updated = rowGeometry.multiRowGeometry([9 / 16, 1], null, 220)!;
+  assert.equal(img.props["--vml-natural-width"], "900px");
+  assert.equal(row.props["--vml-group-max"], `${updated.groupMaxWidth}px`);
+  assert.ok(Math.abs(Number(frames[0].props["--vml-frame-ratio"]) - 9 / 16) < 1e-9);
 });

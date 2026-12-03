@@ -10,7 +10,9 @@ import { registerTableMenu } from "./src/view/tableMenu.ts";
 import { registerLayoutTouch } from "./src/view/layoutTouch.ts";
 import { registerCornerInputGuard } from "./src/view/cornerInput.ts";
 import { calloutImageExtension, registerCalloutImages } from "./src/view/calloutImages.ts";
+import { invalidateMediaSize } from "./src/view/layoutView.ts";
 import { livePreviewExtension, refreshLayoutHighlights } from "./src/view/livePreview.ts";
+import { registerMediaRefresh } from "./src/view/mediaRefresh.ts";
 import { plainMediaDrag } from "./src/view/plainDrag.ts";
 import { plainWebEmbeds } from "./src/view/plainWebEmbeds.ts";
 import { registerReadingView } from "./src/view/readingView.ts";
@@ -46,6 +48,7 @@ export default class AdjustableMediaPlugin extends Plugin {
     registerModeScroll(this);
     registerCrossrefs(this);
     registerCalloutImages(this);
+    registerMediaRefresh(this, { onInvalidate: invalidateMediaSize });
     this.registerEditorExtension([
       livePreviewExtension(this.app, () => this.settings.keepLayoutHighlight),
       crossrefExtension(),

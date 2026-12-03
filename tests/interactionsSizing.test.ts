@@ -4,6 +4,7 @@ import { test } from "node:test";
 import * as format from "../src/format/v2.ts";
 import * as edits from "../src/layout/edits.ts";
 import * as geometry from "../src/layout/geometry.ts";
+import * as mediaUrl from "../src/layout/mediaUrl.ts";
 import * as model from "../src/layout/model.ts";
 import * as rowGeometry from "../src/layout/rowGeometry.ts";
 import * as projections from "../src/layout/viewProjection.ts";
@@ -239,6 +240,7 @@ async function createInteractionsHarness(options: { writeOk?: boolean } = {}) {
   }>(new URL("../src/view/layoutView.ts", import.meta.url), {
     obsidian: { MarkdownRenderer: { render: () => Promise.resolve() } },
     "../format/v2.ts": format,
+    "../layout/mediaUrl.ts": mediaUrl,
     "../layout/model.ts": model,
     "../layout/rowGeometry.ts": rowGeometry,
     "../layout/viewProjection.ts": projections,
@@ -250,6 +252,7 @@ async function createInteractionsHarness(options: { writeOk?: boolean } = {}) {
       ),
     },
     "./mediaControls.ts": { isolateMediaControls() {} },
+    "./mediaRefresh.ts": { liveMediaUrl: (url: string) => url, trackLiveMedia: () => () => {} },
     "./videoSource.ts": videoSource,
     "./messages.ts": { t: (key: string) => key },
     "./excalidraw.ts": {},
@@ -281,6 +284,7 @@ async function createInteractionsHarness(options: { writeOk?: boolean } = {}) {
     "./dragGhost.ts": { createDragGhost: () => ({ move() {}, hide() {}, remove() {} }) },
     "./layoutView.ts": layoutView,
     "./media.ts": { resolveMedia: () => null },
+    "./mediaRefresh.ts": { liveMediaUrl: (url: string) => url },
     "./mediaViewer.ts": { MediaViewer: class {} },
     "./messages.ts": { reportWriteError() {}, t: (key: string) => key },
     "./pointer.ts": pointer,

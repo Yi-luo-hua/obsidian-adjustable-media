@@ -129,7 +129,7 @@ export const MIN_TEXT_SIZE = 0.5;
 export const MAX_TEXT_SIZE = 2;
 
 export const IMAGE_EXTENSIONS = new Set(["avif", "bmp", "gif", "jpeg", "jpg", "png", "svg", "webp"]);
-const VIDEO_EXTENSIONS = new Set(["mkv", "mov", "mp4", "ogv", "webm"]);
+export const VIDEO_EXTENSIONS = new Set(["mkv", "mov", "mp4", "ogv", "webm"]);
 const OPEN_PATTERN = /^<!-- vml(?:[ \t]+(.*?))?[ \t]*-->[ \t]*$/;
 const CLOSE_PATTERN = /^<!-- \/vml -->[ \t]*$/;
 // A wiki embed, or a Markdown image whose destination is <...> or allows one level of

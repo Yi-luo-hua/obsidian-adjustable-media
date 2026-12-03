@@ -44,6 +44,7 @@ import { CaptionModal } from "./captionModal.ts";
 import { createDragGhost } from "./dragGhost.ts";
 import { applySizing } from "./layoutView.ts";
 import { resolveMedia } from "./media.ts";
+import { liveMediaUrl } from "./mediaRefresh.ts";
 import { MediaViewer, type ViewerImage } from "./mediaViewer.ts";
 import { reportWriteError, t, type MessageKey } from "./messages.ts";
 import { trackPointer } from "./pointer.ts";
@@ -248,7 +249,7 @@ function openViewer(context: LayoutContext, position: ItemPosition): void {
       if (rowIndex === position.row && itemIndex === position.index) {
         index = images.length;
       }
-      images.push({ url: media.url, alt: item.embed.alt || item.embed.target });
+      images.push({ url: liveMediaUrl(media.url, media.file?.path), alt: item.embed.alt || item.embed.target });
     });
   });
   if (images.length > 0) {

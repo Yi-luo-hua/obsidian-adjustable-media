@@ -4,9 +4,11 @@ import { DEFAULT_COLUMN_GAP, DEFAULT_ROW_HEIGHT, pdfRegion, pdfRegionSize, type 
 import { effectiveFrameWidth, effectiveWidth, frameOffset, hasTextColumns, isTextOnly, rowOffset, webHeight, type LayoutItem, type LayoutModel, type LayoutRow } from "../layout/model.ts";
 import { multiRowGeometry, normalizeFlexGrows } from "../layout/rowGeometry.ts";
 import { markCaptions, numbered, type RefContext } from "./crossrefView.ts";
+import { canonicalMediaKey } from "../layout/mediaUrl.ts";
 import { setBounded } from "../layout/viewProjection.ts";
 import { resolveMedia } from "./media.ts";
 import { isolateMediaControls } from "./mediaControls.ts";
+import { liveMediaUrl, trackLiveMedia } from "./mediaRefresh.ts";
 import { videoPreviewUrl } from "./videoSource.ts";
 import { t } from "./messages.ts";
 import { splitTextColumns } from "../markdown/textColumns.ts";
@@ -70,6 +72,11 @@ export function layoutRenderState(root: HTMLElement): "pending" | "failed" | "re
 }
 
 export function layoutIsRendered(root: HTMLElement): boolean { return layoutRenderState(root) === "rendered"; }
+
+/** Drops cached dimensions for a vault attachment so subsequent renders measure fresh pixels. */
+export function invalidateMediaSize(filePath: string): void {
+  mediaSizes.delete(canonicalMediaKey("", filePath));
+}
 
 /**
  * Draws a layout model. Shared by reading view and live preview; it never writes to the note.
@@ -303,7 +310,7 @@ function readItemRatio(itemEl: HTMLElement, item: LayoutItem): number | null {
   if (measured && measured.width > 0 && measured.height > 0) {
     return measured.width / measured.height;
   }
-  const key = mediaKeys.get(media) ?? media.getAttribute("src") ?? "";
+  const key = mediaKeys.get(media) ?? canonicalMediaKey(media.getAttribute("src") ?? "");
   if (media.tagName === "IMG") {
     const img = media as HTMLImageElement;
     if (img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
@@ -437,29 +444,58 @@ function renderItem(rowEl: HTMLElement, row: LayoutRow, item: LayoutItem, index:
       options.renderTasks?.push(task);
     }
   } else {
-    const known = mediaSizes.get(media.url);
+    const filePath = media.file?.path ?? null;
+    const sizeKey = canonicalMediaKey(media.url, filePath);
+    const displayUrl = liveMediaUrl(media.url, filePath);
+    const known = mediaSizes.get(sizeKey);
     const size: Record<string, string> = known ? { width: String(known.width), height: String(known.height) } : {};
     let el: HTMLImageElement | HTMLVideoElement;
     if (item.embed.kind === "image") {
       const img = mediaHost.createEl("img", {
         cls: "vml-item__media",
-        attr: { alt: item.embed.alt || item.embed.target, draggable: "false", src: media.url, ...size },
+        attr: { alt: item.embed.alt || item.embed.target, draggable: "false", src: displayUrl, ...size },
       });
-      mediaKeys.set(img, media.url);
-      img.addEventListener("load", () => remember(itemEl, img, media.url, img.naturalWidth, img.naturalHeight, !single), { once: true });
+      mediaKeys.set(img, sizeKey);
+      const onLoad = (): void => {
+        remember(itemEl, img, sizeKey, img.naturalWidth, img.naturalHeight, !single, !options.staticExport);
+      };
+      if (options.staticExport) {
+        img.addEventListener("load", onLoad, { once: true });
+        options.component?.register(() => img.removeEventListener("load", onLoad));
+      } else {
+        img.addEventListener("load", onLoad);
+        options.component?.register(() => img.removeEventListener("load", onLoad));
+        if (filePath) {
+          const untrack = trackLiveMedia(filePath, img, "image");
+          options.component?.register(untrack);
+        }
+      }
       el = img;
     } else {
       itemEl.addClass("vml-item--video");
       const video = mediaHost.createEl("video", {
-        cls: "vml-item__media", attr: { playsinline: "", src: videoPreviewUrl(media.url), ...size },
+        cls: "vml-item__media", attr: { playsinline: "", src: videoPreviewUrl(displayUrl), ...size },
       });
-      mediaKeys.set(video, media.url);
+      mediaKeys.set(video, sizeKey);
       video.controls = !options.staticExport;
       if (!options.staticExport) {
         isolateMediaControls(video);
       }
       video.preload = options.waitForVideoFrames ? "auto" : "metadata";
-      video.addEventListener("loadedmetadata", () => remember(itemEl, video, media.url, video.videoWidth, video.videoHeight, !single), { once: true });
+      const onMetadata = (): void => {
+        remember(itemEl, video, sizeKey, video.videoWidth, video.videoHeight, !single, !options.staticExport);
+      };
+      if (options.staticExport) {
+        video.addEventListener("loadedmetadata", onMetadata, { once: true });
+        options.component?.register(() => video.removeEventListener("loadedmetadata", onMetadata));
+      } else {
+        video.addEventListener("loadedmetadata", onMetadata);
+        options.component?.register(() => video.removeEventListener("loadedmetadata", onMetadata));
+        if (filePath) {
+          const untrack = trackLiveMedia(filePath, video, "video");
+          options.component?.register(untrack);
+        }
+      }
       el = video;
     }
     if (known) {
@@ -540,13 +576,37 @@ function waitForDiagram(
   });
 }
 
-function remember(itemEl: HTMLElement, media: HTMLElement, url: string, width: number, height: number, multi: boolean): void {
+function remember(
+  itemEl: HTMLElement,
+  media: HTMLElement,
+  key: string,
+  width: number,
+  height: number,
+  multi: boolean,
+  notify: boolean,
+): void {
   if (width > 0 && height > 0) {
-    setBounded(mediaSizes, url, { width, height }, MAX_MEDIA_SIZES);
+    setBounded(mediaSizes, key, { width, height }, MAX_MEDIA_SIZES);
     media.setCssProps({ "--vml-natural-width": `${width}px` });
+    if (typeof media.setAttribute === "function") {
+      media.setAttribute("width", String(width));
+      media.setAttribute("height", String(height));
+    }
     if (multi) {
       syncMultiRow(itemEl);
     }
+    if (notify) {
+      notifyLayoutRendered(itemEl);
+    }
+  }
+}
+
+function notifyLayoutRendered(el: HTMLElement): void {
+  const root = typeof el.closest === "function" ? el.closest<HTMLElement>(".vml-layout") : null;
+  const target = root ?? el;
+  const EventCtor = (target.win as (Window & typeof window) | undefined)?.Event;
+  if (EventCtor && typeof target.dispatchEvent === "function") {
+    target.dispatchEvent(new EventCtor("vml-layout-rendered", { bubbles: true }));
   }
 }
 

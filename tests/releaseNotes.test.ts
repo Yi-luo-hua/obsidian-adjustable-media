@@ -44,6 +44,7 @@ for (const scenario of [
     class Guide { open(): void { guides++; } close(): void {} }
     class Updates { open(): void { updates++; } close(): void {} }
     let exportDisposed = 0;
+    let mediaRefreshRegistered = 0;
     const loaded = await mockedModule<{ default: new () => Plugin & { api?: { exportV1: { version: number } }; onload(): Promise<void> } }>(new URL("../main.ts", import.meta.url), {
       obsidian: { Plugin },
       "./styles.css": "",
@@ -56,7 +57,9 @@ for (const scenario of [
       "./src/view/layoutTouch.ts": { registerLayoutTouch: () => {} },
       "./src/view/cornerInput.ts": { registerCornerInputGuard: () => {} },
       "./src/view/calloutImages.ts": { calloutImageExtension: () => [], registerCalloutImages: () => {} },
+      "./src/view/layoutView.ts": { invalidateMediaSize: () => {} },
       "./src/view/livePreview.ts": { livePreviewExtension: () => [], refreshLayoutHighlights: () => {} },
+      "./src/view/mediaRefresh.ts": { registerMediaRefresh: () => { mediaRefreshRegistered += 1; } },
       "./src/view/plainDrag.ts": { plainMediaDrag: () => [] },
       "./src/view/plainWebEmbeds.ts": { plainWebEmbeds: () => [] },
       "./src/view/readingView.ts": { registerReadingView: () => () => {} },
@@ -76,6 +79,7 @@ for (const scenario of [
     const plugin = new loaded.default();
     await plugin.onload();
     assert.equal(plugin.api?.exportV1.version, 1);
+    assert.equal(mediaRefreshRegistered, 1);
     if (scenario.unload) {
       plugin.cleanups.forEach(cleanup => cleanup());
       assert.equal(plugin.api, undefined);

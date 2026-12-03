@@ -273,9 +273,9 @@ test("static export renders web links without starting external frames or native
   }
   const unexpected = () => { throw new Error('Static export must not load external content'); };
   const module = await mockedModule<{ renderLayout(el: unknown, options: unknown): void }>(new URL('../src/view/layoutView.ts', import.meta.url), {
-    obsidian: { MarkdownRenderer: { render: unexpected } }, '../format/v2.ts': format, '../layout/model.ts': models, '../layout/rowGeometry.ts': rowGeometry,
+    obsidian: { MarkdownRenderer: { render: unexpected } }, '../format/v2.ts': format, '../layout/mediaUrl.ts': { canonicalMediaKey: (url: string) => url }, '../layout/model.ts': models, '../layout/rowGeometry.ts': rowGeometry,
     '../layout/viewProjection.ts': {}, '../markdown/textColumns.ts': {}, './crossrefView.ts': {},
-    './media.ts': { resolveMedia: () => null }, './mediaControls.ts': {}, './videoSource.ts': {}, './messages.ts': {}, './excalidraw.ts': {}, './pdfRegion.ts': {},
+    './media.ts': { resolveMedia: () => null }, './mediaControls.ts': {}, './mediaRefresh.ts': { liveMediaUrl: (url: string) => url, trackLiveMedia: () => () => {} }, './videoSource.ts': {}, './messages.ts': {}, './excalidraw.ts': {}, './pdfRegion.ts': {},
     './webEmbed.ts': {
       renderWebFrame: unexpected,
       renderWebLink: (_el: unknown, embed: format.V2Embed, opts?: { card?: boolean }) => links.push({ target: embed.target, card: Boolean(opts?.card) }),
@@ -388,6 +388,7 @@ test("static export with renderWebEmbeds renders eager iframes and native markdo
       },
     },
     '../format/v2.ts': format,
+    '../layout/mediaUrl.ts': { canonicalMediaKey: (url: string) => url },
     '../layout/model.ts': models,
     '../layout/rowGeometry.ts': rowGeometry,
     '../layout/viewProjection.ts': {},
@@ -395,6 +396,7 @@ test("static export with renderWebEmbeds renders eager iframes and native markdo
     './crossrefView.ts': { numbered: (md: string) => md, markCaptions() {} },
     './media.ts': { resolveMedia: () => null },
     './mediaControls.ts': {},
+    './mediaRefresh.ts': { liveMediaUrl: (url: string) => url, trackLiveMedia: () => { throw new Error('Static export must not register live media refresh'); } },
     './videoSource.ts': {},
     './messages.ts': {},
     './excalidraw.ts': {},
