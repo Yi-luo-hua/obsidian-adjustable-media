@@ -17,9 +17,12 @@ import { blockWarning } from "./messages.ts";
 import {
   applyPrintKeepWithNext,
   finalizePrintPagination,
+  type PrintPaginationReport,
   type RenderedPrintEntry,
 } from "./printPagination.ts";
 import { wrapPrintLists } from "./readingLists.ts";
+
+export type { PrintPaginationReport };
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 const staticRoots = new WeakSet<HTMLElement>();
@@ -29,9 +32,10 @@ export interface ManagedExportApi {
   dispose(): void;
 }
 
-/** Internal options used only by `printView.ts` for native/third-party `.print` hosts. */
+/** Internal options used by print-host and print-preview adapters (never part of public `ExportApiV1`). */
 export interface PrintStaticExportOptions {
   readonly allowDetachedContainer?: boolean;
+  readonly onPagination?: (report: PrintPaginationReport) => void;
 }
 
 /** Whether `el` is inside a static export root (prevents print postprocessor re-entrancy). */
@@ -59,6 +63,15 @@ export function renderPrintStaticExport(
   options?: PrintStaticExportOptions,
 ): StaticExportHandle {
   return createStaticExportHandle(app, request, undefined, options);
+}
+
+/** Internal print-preview entry point reporting structured per-block pagination downgrades. */
+export function renderPrintPreviewStaticExport(
+  app: App,
+  request: StaticExportRequest,
+  onPagination?: (report: PrintPaginationReport) => void,
+): StaticExportHandle {
+  return createStaticExportHandle(app, request, undefined, { onPagination });
 }
 
 /**
@@ -282,6 +295,15 @@ function createStaticExportHandle(
 
       if (plan.isEmpty) {
         ensureActive();
+        if (request.mode === "paged") {
+          options?.onPagination?.({
+            totalLayouts: 0,
+            unfloated: [],
+            stacked: [],
+            breakable: [],
+            kept: [],
+          });
+        }
         detachSignal();
         settled = true;
         resolveReady();
@@ -370,8 +392,9 @@ function createStaticExportHandle(
         applyCalloutImageWidths(app, content, request.sourcePath, plan.callouts);
       }
 
+      let paginationReport: PrintPaginationReport | null = null;
       if (request.mode === "paged") {
-        finalizePrintPagination(content, entries, plan.fullLines, plan.blocks);
+        paginationReport = finalizePrintPagination(content, entries, plan.fullLines, plan.blocks);
       }
 
       unwrapLists = wrapAdjacentPrintLists(content);
@@ -381,6 +404,9 @@ function createStaticExportHandle(
       }
 
       ensureActive();
+      if (paginationReport) {
+        options?.onPagination?.(paginationReport);
+      }
       detachSignal();
       settled = true;
       resolveReady();

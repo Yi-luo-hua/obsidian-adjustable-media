@@ -466,6 +466,134 @@ const MESSAGES = {
     zh: "导出为 PNG",
     en: "Export as PNG",
   },
+  cmdPreviewPrint: {
+    zh: "预览纸面排版",
+    en: "Preview print layout",
+  },
+  printPreviewTitle: {
+    zh: "纸面排版预览：{title}",
+    en: "Print layout preview: {title}",
+  },
+  printPreviewPaper: {
+    zh: "纸张",
+    en: "Paper",
+  },
+  printPreviewPaperA4: {
+    zh: "A4（210 × 297 mm）",
+    en: "A4 (210 × 297 mm)",
+  },
+  printPreviewPaperLetter: {
+    zh: "Letter（8.5 × 11 in）",
+    en: "Letter (8.5 × 11 in)",
+  },
+  printPreviewPaperCustom: {
+    zh: "自定义宽度",
+    en: "Custom width",
+  },
+  printPreviewOrientation: {
+    zh: "方向",
+    en: "Orientation",
+  },
+  printPreviewPortrait: {
+    zh: "纵向",
+    en: "Portrait",
+  },
+  printPreviewLandscape: {
+    zh: "横向",
+    en: "Landscape",
+  },
+  printPreviewMargin: {
+    zh: "页边距",
+    en: "Margins",
+  },
+  printPreviewMarginDefault: {
+    zh: "默认（10 mm）",
+    en: "Default (10 mm)",
+  },
+  printPreviewMarginNone: {
+    zh: "无（0 mm）",
+    en: "None (0 mm)",
+  },
+  printPreviewMarginNarrow: {
+    zh: "窄（6 mm）",
+    en: "Narrow (6 mm)",
+  },
+  printPreviewMarginWide: {
+    zh: "宽（25 mm）",
+    en: "Wide (25 mm)",
+  },
+  printPreviewScale: {
+    zh: "缩放",
+    en: "Scale",
+  },
+  printPreviewCustomWidth: {
+    zh: "版心宽度（px）",
+    en: "Printable width (px)",
+  },
+  printPreviewGuides: {
+    zh: "近似分页线",
+    en: "Approximate page guides",
+  },
+  printPreviewGuidesHint: {
+    zh: "按纸面高度绘制近似参考线；实际 PDF 导出行断点可能略有差异。",
+    en: "Reference lines based on paper height; exact Chromium PDF line breaks may vary.",
+  },
+  printPreviewGuideLabel: {
+    zh: "约第 {page} 页",
+    en: "~ Page {page}",
+  },
+  printPreviewWidthReadout: {
+    zh: "{width} px",
+    en: "{width} px",
+  },
+  printPreviewWidthTooltip: {
+    zh: "目标可打印版心宽度（CSS px）",
+    en: "Target printable content width (CSS px)",
+  },
+  printPreviewFitZoom: {
+    zh: "缩放显示 {percent}%",
+    en: "View {percent}%",
+  },
+  printPreviewRendering: {
+    zh: "正在按目标纸宽渲染…",
+    en: "Rendering at target print width…",
+  },
+  printPreviewEmpty: {
+    zh: "当前笔记没有可预览的正文内容。",
+    en: "Nothing to preview in the current note.",
+  },
+  printPreviewFailed: {
+    zh: "纸面预览渲染失败，请重试。",
+    en: "Could not render print preview. Please try again.",
+  },
+  printPreviewNoDowngrades: {
+    zh: "无排版降级",
+    en: "No downgrades",
+  },
+  printPreviewDowngradesLabel: {
+    zh: "纸面降级：",
+    en: "Print downgrades:",
+  },
+  printPreviewUnfloatedCount: {
+    zh: "{count} 处浮动转顺流",
+    en: "{count} unfloated",
+  },
+  printPreviewStackedCount: {
+    zh: "{count} 处分栏转堆叠",
+    en: "{count} stacked",
+  },
+  printPreviewJumpUnfloated: {
+    zh: "浮动 #{index}",
+    en: "Unfloated #{index}",
+  },
+  printPreviewJumpStacked: {
+    zh: "堆叠 #{index}",
+    en: "Stacked #{index}",
+  },
+  printPreviewJumpTitle: {
+    zh: "定位并高亮该降级布局块",
+    en: "Scroll to and highlight this downgraded layout block",
+  },
   exportPngPreparing: {
     zh: "正在渲染页面准备导出 PNG…",
     en: "Rendering note for PNG export…",

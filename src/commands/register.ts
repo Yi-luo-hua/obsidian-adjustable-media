@@ -6,6 +6,7 @@ import { isEditable, planUnwrap, planUnwrapAll, type LineChange } from "../layou
 import { writeBlockEdits } from "../layout/writeBack.ts";
 import { fileOfEditor } from "../view/obsidianInternals.ts";
 import { reportWriteError, t } from "../view/messages.ts";
+import { registerPrintPreviewCommand } from "../view/printPreviewModal.ts";
 import { addTableCellWrapItem } from "../view/tableMenu.ts";
 import { registerExportPngCommand } from "./exportPng.ts";
 import { lineChangeEdit, blockAt, planMergeWithNext, planWrapSelection, selectedLines } from "./plans.ts";
@@ -97,6 +98,8 @@ export function registerCommands(plugin: Plugin, exportV1?: ExportApiV1): void {
       void openRemoveAll(plugin.app).catch(reportWriteError);
     },
   });
+
+  registerPrintPreviewCommand(plugin);
 
   if (Platform.isDesktopApp && exportV1) {
     registerExportPngCommand(plugin, exportV1);

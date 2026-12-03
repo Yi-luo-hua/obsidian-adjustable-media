@@ -2335,3 +2335,336 @@ body.vml-is-dragging * {
   color: var(--text-normal);
   position: relative;
 }
+
+/* Read-only print-width reference preview modal (Phase 3) */
+.modal.vml-print-preview-modal {
+  width: min(1080px, 94vw);
+  max-width: 96vw;
+  height: min(88vh, 920px);
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.modal.vml-print-preview-modal .modal-content,
+.vml-print-preview__body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.vml-print-preview-modal .vml-print-preview--hidden {
+  display: none;
+}
+
+.vml-print-preview__toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 10px;
+  border-radius: var(--radius-m, 6px);
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+}
+
+.vml-print-preview__control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--font-ui-small);
+}
+
+.vml-print-preview__label {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.vml-print-preview__select {
+  max-width: 180px;
+  cursor: pointer;
+}
+
+.vml-print-preview__select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.vml-print-preview__number-input {
+  width: 78px;
+  font-variant-numeric: tabular-nums;
+}
+
+.vml-print-preview__segmented {
+  gap: 0;
+}
+
+.vml-print-preview__seg-btn {
+  padding: 4px 10px;
+  height: auto;
+  cursor: pointer;
+}
+
+.vml-print-preview__seg-btn:first-child {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.vml-print-preview__seg-btn:last-child {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  border-inline-start-width: 0;
+}
+
+.vml-print-preview__seg-btn.is-active {
+  background-color: var(--interactive-accent);
+  color: var(--text-on-accent);
+  border-color: var(--interactive-accent);
+}
+
+.vml-print-preview__toggle {
+  cursor: pointer;
+  user-select: none;
+}
+
+.vml-print-preview__checkbox {
+  margin: 0;
+  cursor: pointer;
+}
+
+.vml-print-preview__readout {
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--font-ui-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.vml-print-preview__width-badge,
+.vml-print-preview__zoom-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  color: var(--text-normal);
+  font-weight: var(--font-medium, 500);
+  white-space: nowrap;
+}
+
+.vml-print-preview__zoom-badge {
+  color: var(--text-muted);
+  font-weight: var(--font-normal, 400);
+}
+
+.vml-print-preview__summary {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 10px;
+  border-radius: var(--radius-s, 4px);
+  background: var(--background-secondary-alt, var(--background-secondary));
+  border: 1px solid var(--background-modifier-border);
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+}
+
+.vml-print-preview__status {
+  color: var(--text-muted);
+}
+
+.vml-print-preview__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: var(--font-ui-smaller, 11px);
+  font-weight: var(--font-medium, 500);
+}
+
+.vml-print-preview__badge--clean {
+  background: color-mix(in srgb, var(--color-green, #22c55e) 14%, transparent);
+  color: var(--text-normal);
+  border: 1px solid color-mix(in srgb, var(--color-green, #22c55e) 35%, var(--background-modifier-border));
+}
+
+.vml-print-preview__hint {
+  margin-inline-start: auto;
+  color: var(--text-faint);
+  font-size: var(--font-ui-smaller, 11px);
+}
+
+.vml-print-preview__summary-title {
+  color: var(--text-normal);
+  font-weight: var(--font-medium, 500);
+}
+
+.vml-print-preview__pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.vml-print-preview__pill {
+  padding: 2px 8px;
+  height: auto;
+  border-radius: 999px;
+  font-size: var(--font-ui-smaller, 11px);
+  cursor: pointer;
+}
+
+.vml-print-preview__pill--unfloated {
+  border: 1px solid color-mix(in srgb, var(--color-orange, #f59e0b) 45%, var(--background-modifier-border));
+}
+
+.vml-print-preview__pill--stacked {
+  border: 1px solid color-mix(in srgb, var(--interactive-accent) 45%, var(--background-modifier-border));
+}
+
+.vml-print-preview__viewport {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+  border-radius: var(--radius-m, 6px);
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  box-sizing: border-box;
+}
+
+.vml-print-preview__stage {
+  position: relative;
+  margin-inline: auto;
+  width: var(--vml-preview-stage-width, fit-content);
+  height: var(--vml-preview-stage-height, auto);
+  direction: ltr;
+}
+
+.vml-print-preview__zoom-wrap {
+  width: fit-content;
+  transform: scale(var(--vml-preview-zoom, 1));
+  transform-origin: top left;
+}
+
+.vml-print-preview__zoom-wrap.vml-print-preview--measuring {
+  transform: none;
+}
+
+.vml-print-preview__sheet,
+.vml-print-preview__sheet.markdown-preview-view {
+  box-sizing: content-box;
+  width: var(--vml-preview-width, 718px);
+  max-width: none;
+  height: auto;
+  min-height: 0;
+  overflow: visible;
+  padding: var(--vml-preview-pad-y, 24px) var(--vml-preview-pad-x, 28px);
+  background: var(--background-primary);
+  color: var(--text-normal);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s, 4px);
+  box-shadow: var(--shadow-s);
+  font-family: var(--font-print, var(--font-text));
+  position: relative;
+}
+
+.vml-print-preview__content-host {
+  position: relative;
+  box-sizing: border-box;
+  width: var(--vml-preview-width, 718px);
+  max-width: none;
+}
+
+/* Mirror @media print visual rules inside the simulated paper sheet. */
+.vml-print-preview__sheet .vml-layout {
+  border: 0;
+  padding: 0;
+  outline: none;
+  box-shadow: none;
+}
+
+.vml-print-preview__sheet .vml-print-flow {
+  clear: both;
+  float: none;
+}
+
+.vml-print-preview__sheet .vml-item__media {
+  background: transparent;
+}
+
+/* Use simulated paper height instead of 82vh so modal height never distorts tall-media caps. */
+.vml-print-preview__sheet .vml-row--proportioned .vml-media-frame {
+  max-block-size: min(
+    var(--vml-frame-max-height, calc(var(--vml-preview-page-height, 1000px) * 0.82)),
+    calc(var(--vml-preview-page-height, 1000px) * 0.82)
+  );
+}
+
+.vml-print-preview__sheet .vml-row--single .vml-item__media {
+  max-height: calc(var(--vml-preview-page-height, 1000px) * 0.82);
+}
+
+.vml-print-preview__sheet .vml-print-preview__highlight,
+.vml-print-preview__highlight {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 4px;
+  border-radius: 6px;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--interactive-accent) 18%, transparent);
+}
+
+.vml-print-preview__guides {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.vml-print-preview__guide-line {
+  position: absolute;
+  inset-inline: -16px;
+  top: var(--vml-guide-top, 0px);
+  border-top: 1px dashed color-mix(in srgb, var(--interactive-accent) 65%, var(--text-muted));
+}
+
+.vml-print-preview__guide-label {
+  position: absolute;
+  inset-inline-end: 0;
+  top: -10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--background-primary);
+  border: 1px solid color-mix(in srgb, var(--interactive-accent) 40%, var(--background-modifier-border));
+  color: var(--text-muted);
+  font-family: var(--font-interface);
+  font-size: 10px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+@media (max-width: 680px) {
+  .modal.vml-print-preview-modal {
+    width: 96vw;
+    height: 90vh;
+  }
+
+  .vml-print-preview__viewport {
+    padding: 10px;
+  }
+
+  .vml-print-preview__readout {
+    margin-inline-start: 0;
+  }
+
+  .vml-print-preview__hint {
+    margin-inline-start: 0;
+  }
+}

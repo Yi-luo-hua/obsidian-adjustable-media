@@ -4,6 +4,7 @@ import { hasTextColumns, isTextOnly, type LayoutModel } from "../layout/model.ts
 import {
   classifyPrintBlockAcrossWidths,
   keepWithNext,
+  type PrintBlockDisposition,
   type PrintBlockMetrics,
   type PrintElementKind,
 } from "../markdown/print.ts";
@@ -19,6 +20,15 @@ export interface RenderedPrintEntry {
   unfloated: boolean;
 }
 
+/** Structured per-block pagination outcome distinguishing genuine downgrades from ordinary flow. */
+export interface PrintPaginationReport {
+  readonly totalLayouts: number;
+  readonly unfloated: HTMLElement[];
+  readonly stacked: HTMLElement[];
+  readonly breakable: HTMLElement[];
+  readonly kept: HTMLElement[];
+}
+
 /**
  * Classifies rendered paged-export blocks after media and fonts settle, downgrading heavy floats and
  * oversized side-by-side columns to normal document flow so Chromium does not produce blank pages
@@ -29,7 +39,7 @@ export function finalizePrintPagination(
   entries: readonly RenderedPrintEntry[],
   lines: readonly string[],
   blocks: readonly V2Block[],
-): void {
+): PrintPaginationReport {
   const win = content.win;
   const contentStyle = win.getComputedStyle(content);
   const fontSize = parseFloat(contentStyle.fontSize) || 16;
@@ -73,8 +83,10 @@ export function finalizePrintPagination(
   };
 
   let anyUnfloated = false;
+  const finalDispositions = new Map<RenderedPrintEntry, PrintBlockDisposition>();
   for (const entry of entries) {
     const disposition = classifyPrintBlockAcrossWidths(wideMetricsMap.get(entry)!, narrowMetricsMap.get(entry));
+    finalDispositions.set(entry, disposition);
     if (disposition === "unfloat-flow") {
       anyUnfloated = true;
       applyUnfloat(entry);
@@ -121,6 +133,7 @@ export function finalizePrintPagination(
         }
         if (classifyPrintBlockAcrossWidths(nextWide, nextNarrow) === "unfloat-flow") {
           applyUnfloat(entry);
+          finalDispositions.set(entry, "unfloat-flow");
           recheck = true;
         }
       }
@@ -146,6 +159,30 @@ export function finalizePrintPagination(
       }
     });
   }
+
+  const unfloated: HTMLElement[] = [];
+  const stacked: HTMLElement[] = [];
+  const breakable: HTMLElement[] = [];
+  const kept: HTMLElement[] = [];
+  for (const entry of entries) {
+    const disposition = finalDispositions.get(entry);
+    if (disposition === "unfloat-flow") {
+      unfloated.push(entry.root);
+    } else if (disposition === "stack-columns") {
+      stacked.push(entry.root);
+    } else if (disposition === "break-rows" || disposition === "flow-text") {
+      breakable.push(entry.root);
+    } else {
+      kept.push(entry.root);
+    }
+  }
+  return {
+    totalLayouts: entries.length,
+    unfloated,
+    stacked,
+    breakable,
+    kept,
+  };
 }
 
 /**

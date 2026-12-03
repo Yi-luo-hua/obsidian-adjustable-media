@@ -304,4 +304,31 @@
 - **未在真实移动端（Android / iOS / iPadOS）真机运行本轮构建**：已通过 `main.js` 静态导入扫描与单元测试验证移动端安全隔离（无静态 Electron／Node 导入、`export-as-png` 仅桌面注册），真机加载留待移动端实测窗口补测。
 - **未在第三方 Better Export PDF / Export Image 实装插件中做端到端二进制联动复测**：已通过单元测试覆盖未挂载 `.print` 宿主、`.blockid` 保留、`isInsideStaticExport` 重入保护与 `plugin.api.exportV1` 契约。
 - **未在 macOS / Linux 桌面环境及第三方主题（如 Maple / Blue Topaz）复测 PNG 截图**：Windows 桌面端默认主题与 1.0×／1.25× 缩放、弹出窗已完整实测。
-- **Phase 3（纸面宽度参考预览）与 Phase 4（Typst / LaTeX Pandoc Filter）尚未实施**。
+- **Phase 3（纸面宽度参考预览）已在独立分支 `feat/print-width-preview` 完成代码与自动化验证（见第 9 节）；Phase 4（Typst / LaTeX Pandoc Filter）尚未实施**。
+
+---
+
+## 9. Phase 3 实施记录：纸面宽度参考预览（2026-12-03）
+
+分支：`feat/print-width-preview`（基于 `be6da5f` 独立切出，不触动公开 `ExportApiV1` 契约）。
+
+### 9.1 核心实现与关键避坑
+
+- **纯纸面与可打印区几何 [src/export/paperPresets.ts](../../src/export/paperPresets.ts)**：
+  - 支持 A4（`210 × 297 mm`）、Letter（`215.9 × 279.4 mm`）与自定义宽度（`320..1400 px`，标准 A4 比例高度），纵／横向、边距预设（`default` `10 mm`、`none` `0 mm`、`narrow` `6 mm`、`wide` `25 mm`）与 PDF 缩放比（`50..100%`，按 `(paperMm - 2 * marginMm) * (96 / 25.4) / (downscalePercent / 100)` 计算真实 CSS 版心宽与纸面高）。
+  - `computeFitScale` 仅用于窄屏／窄窗下的展示缩放（`transform: scale(...)`），永不改写内部版心测量宽度；`computePageGuideOffsets` 计算近似分页参考线 Y 偏移（明确标注为纸面高度参考线，非 Chromium 精确行断点）。
+- **结构化分页降级报告 [src/view/printPagination.ts](../../src/view/printPagination.ts)、[src/view/staticExport.ts](../../src/view/staticExport.ts)**：
+  - 保持 [src/export/contract.ts](../../src/export/contract.ts)（`ExportApiV1`）100% 冻结不变。
+  - `finalizePrintPagination` 返回 `PrintPaginationReport`（`totalLayouts`、`unfloated`、`stacked`、`breakable`、`kept`），将真正触发降级的 `unfloat-flow`（含级联失去伴随正文的次级浮动）与 `stack-columns` 与同样带 `.vml-print-flow` 类的普通非浮动 `flow-text` 严格区分。
+  - `staticExport.ts` 新增内部入口 `renderPrintPreviewStaticExport(app, request, onPagination)`（及 `PrintStaticExportOptions.onPagination`），仅在句柄未中止且分页完成后回传报告。
+- **跨端只读预览弹窗与命令 [src/view/printPreviewModal.ts](../../src/view/printPreviewModal.ts)、[src/commands/register.ts](../../src/commands/register.ts)、[src/view/messages.ts](../../src/view/messages.ts)、[styles.css](../../styles.css)**：
+  - 注册跨桌面／移动端命令 `preview-print-layout`（`"Preview print layout"` / `"预览纸面排版"`，无默认快捷键，零 Node／Electron 导入），卸载插件时经 `plugin.register(...)` 自动关闭弹窗并释放句柄。
+  - 打开前同步冻结活动 `MarkdownView` 快照（编辑态读 `editor.getValue()`，阅读态读 `getViewData()`，含 `cssclasses` 与 RTL），绝不改写笔记；全部控件仅用 `createDiv`/`createEl`/`createSpan` 与 `setCssProps` 构建（零 `innerHTML`、零 `element.style`）。
+  - 每次切换纸张／方向／边距／缩放均立即 `dispose()` 前一次 `StaticExportHandle` 并从头执行 `mode: "paged"` 渲染（避免 `unfloat-flow`/`stack-columns` DOM 变更跨预设残留），配合单调代次计数器丢弃过期异步回调；测量期间施加 `.vml-print-preview--measuring`（`transform: none`）确保 `getBoundingClientRect()` 始终按 1:1 真实版心像素测量，完成后再通过 `ResizeObserver` 更新外层展示缩放。
+  - 降级汇总条位于测量纸面之外，提供无降级徽章或可点击跳转高亮按钮（滚动定位并短暂描边高亮对应降级块）。
+  - `styles.css` 在 `.vml-print-preview__sheet` 下镜像 `@media print` 视觉规则（`--font-print` 字体栈、去布局边框与内边距、`.vml-print-flow` 清除浮动、媒体透明底），并以 `calc(var(--vml-preview-page-height, 1000px) * 0.82)` 替代 `82vh`，彻底避免弹窗视口高度扭曲模拟纸面单页限高。
+
+### 9.2 验证状态与未复测范围
+
+- **自动化验证**：新增 [tests/paperPresets.test.ts](../../tests/paperPresets.test.ts) 与 [tests/printPreviewModal.test.ts](../../tests/printPreviewModal.test.ts)，连同全量 `npm run check && npm run build` 校验类型、官方 ESLint 规则与全部单元测试通过。
+- **未复测范围**：尚未在 Obsidian 桌面测试库（`vml-test-vault`）及移动端真机中做可视化弹窗交互验收（本分支为独立开发工作树，待集成阶段统一做真机目视验收）。
