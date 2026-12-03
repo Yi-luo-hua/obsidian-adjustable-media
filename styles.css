@@ -799,6 +799,13 @@
   touch-action: none;
 }
 
+.vml-static-content .vml-item .vml-item__web {
+  height: auto;
+  min-height: 0;
+  padding: 8px;
+  overflow-wrap: anywhere;
+}
+
 @media print {
   .vml-item .vml-item__web {
     height: auto;
@@ -1379,8 +1386,9 @@ body.vml-is-dragging * {
   pointer-events: none;
 }
 
-/* Reading view: a layout that does not wrap starts below the floats before it. */
-.markdown-rendered .vml-layout:not(.vml-layout--wrap) {
+/* Reading view & static export: a layout that does not wrap starts below the floats before it. */
+.markdown-rendered .vml-layout:not(.vml-layout--wrap),
+.vml-static-content .vml-layout:not(.vml-layout--wrap) {
   clear: both;
 }
 
@@ -1588,10 +1596,10 @@ body.vml-is-dragging * {
  */
 .vml-has-wraps .cm-content > .cm-line:is(.hr, .HyperMD-hr),
 .markdown-preview-sizer > div > hr,
-.vml-print-content > hr,
+.vml-static-content > hr,
 .vml-has-wraps .cm-content > .cm-line.HyperMD-codeblock-begin,
 .markdown-rendered .vml-rv-wrapping pre,
-.vml-print-content pre {
+.vml-static-content pre {
   clear: both;
 }
 
@@ -1599,18 +1607,23 @@ body.vml-is-dragging * {
   display: block;
 }
 
-.vml-print-content :is(ul, ol):not(.vml-rv-list, .vml-rv-list *, .vml-layout *),
-.vml-print-content :is(blockquote, .callout, .math-block):not(.vml-layout *) {
+/* Shared static export root styles (both continuous PNG and paged PDF modes). */
+.vml-static-content {
   display: flow-root;
 }
 
-.vml-print-content .vml-rv-list,
-.vml-print-content .vml-rv-list :is(ul, ol) {
+.vml-static-content :is(ul, ol):not(.vml-rv-list, .vml-rv-list *, .vml-layout *),
+.vml-static-content :is(blockquote, .callout, .math-block):not(.vml-layout *) {
+  display: flow-root;
+}
+
+.vml-static-content .vml-rv-list,
+.vml-static-content .vml-rv-list :is(ul, ol) {
   display: block;
   padding-inline-start: 0;
 }
 
-.vml-print-content .vml-rv-list li {
+.vml-static-content .vml-rv-list li {
   display: block;
   margin-inline-start: 0;
   padding-inline-start: 0;
@@ -1620,8 +1633,8 @@ body.vml-is-dragging * {
   list-style-type: none;
 }
 
-.vml-print-content .vml-rv-list-bulleted > .list-bullet,
-.markdown-rendered .vml-print-content .vml-rv-list-bulleted > .list-bullet {
+.vml-static-content .vml-rv-list-bulleted > .list-bullet,
+.markdown-rendered .vml-static-content .vml-rv-list-bulleted > .list-bullet {
   display: none;
 }
 
@@ -1633,33 +1646,51 @@ body.vml-is-dragging * {
   top: 0;
 }
 
-.vml-print-content .vml-rv-list-row > .list-collapse-indicator {
+.vml-static-content .vml-rv-list-row > .list-collapse-indicator {
   display: none;
 }
 
-.vml-print-content {
-  display: flow-root;
+.vml-static-content .vml-item__media {
+  background: transparent;
 }
 
-/* Temporary reference width used only during print classification when the hidden window is wide. */
-.vml-print-content.vml-print-measure-narrow {
+/* Continuous static export (PNG/long-image): no 82vh height caps, no break-* rules, wrap wide code & tables. */
+.vml-static-continuous table {
+  max-width: 100%;
+}
+
+.vml-static-continuous :is(th, td) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.vml-static-continuous pre,
+.vml-static-continuous pre code {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* Paged static export (PDF): temporary narrow measurement, pagination downgrades, and compact wide tables. */
+.vml-static-paged.vml-print-measure-narrow {
   box-sizing: border-box;
   width: 600px;
 }
 
-.vml-print-stacked {
+.vml-static-paged .vml-print-stacked {
   display: block;
 }
 
-.vml-print-stacked > .vml-layout__media {
+.vml-static-paged .vml-print-stacked > .vml-layout__media {
   margin: 0.75em 0;
   max-width: 100%;
   width: var(--vml-media-width, 40%);
 }
 
 /* Keep narrow side-column code blocks and embeds wrapped during both pre-print measurement and output. */
-.vml-print-content .vml-layout pre,
-.vml-print-content .vml-layout pre code {
+.vml-static-paged .vml-layout pre,
+.vml-static-paged .vml-layout pre code {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
@@ -1669,84 +1700,80 @@ body.vml-is-dragging * {
  * table shrinks to the room it has, beside a float too, as in reading view: at full width it would
  * drop below the float. Kept outside @media print so pre-pagination measurement sees wrapped heights.
  */
-.vml-print-content table {
+.vml-static-paged table {
   max-width: 100%;
 }
 
-.vml-print-content :is(th, td) {
+.vml-static-paged :is(th, td) {
   min-width: 0;
   overflow-wrap: anywhere;
   white-space: normal;
 }
 
-.vml-print-content table:has(tr > :nth-child(9)) {
+.vml-static-paged table:has(tr > :nth-child(9)) {
   font-size: 0.75em;
 }
 
-.vml-print-content table:has(tr > :nth-child(9)) :is(th, td) {
+.vml-static-paged table:has(tr > :nth-child(9)) :is(th, td) {
   font-size: inherit;
   padding: 0.2em;
 }
 
-.vml-print-content table:has(tr > :nth-child(9)) :is(th, td):first-child {
+.vml-static-paged table:has(tr > :nth-child(9)) :is(th, td):first-child {
   overflow-wrap: normal;
 }
 
 @media print {
-  .vml-layout {
+  .vml-static-paged .vml-layout {
     border: 0;
     padding: 0;
   }
 
-  .vml-print-keep-together,
-  .vml-layout--wrap {
+  .vml-static-paged .vml-print-keep-together,
+  .vml-static-paged .vml-layout--wrap {
     break-inside: avoid-page;
   }
 
   /* Multi-row media layouts, stacked columns and flowed blocks break cleanly across pages. */
-  .vml-print-breakable,
-  .vml-print-stacked,
-  .vml-print-flow {
+  .vml-static-paged .vml-print-breakable,
+  .vml-static-paged .vml-print-stacked,
+  .vml-static-paged .vml-print-flow {
     break-inside: auto;
   }
 
-  .vml-print-breakable .vml-row,
-  .vml-print-stacked .vml-row,
-  .vml-print-flow .vml-row {
+  .vml-static-paged .vml-print-breakable .vml-row,
+  .vml-static-paged .vml-print-stacked .vml-row,
+  .vml-static-paged .vml-print-flow .vml-row {
     break-inside: avoid-page;
   }
 
-  .vml-layout__caption {
+  .vml-static-paged .vml-layout__caption {
     break-before: avoid-page;
     break-inside: avoid-page;
   }
 
-  .vml-print-flow {
+  .vml-static-paged .vml-print-flow {
     clear: both;
     float: none;
   }
 
-  .vml-item__media {
-    background: transparent;
-  }
-
   /* Soft single-page height cap prevents uncapped tall images from clipping across page boundaries. */
-  .vml-row--proportioned .vml-media-frame {
+  .vml-static-paged .vml-row--proportioned .vml-media-frame {
     max-block-size: min(var(--vml-frame-max-height, 82vh), 82vh);
   }
 
-  .vml-row--single .vml-item__media {
+  .vml-static-paged .vml-row--single .vml-item__media {
     max-height: 82vh;
   }
 
   /*
    * A short/medium float that does not fit on the page moves cleanly instead of leaving half a box behind.
    */
-  .vml-print-float {
+  .vml-static-paged .vml-print-float {
     break-inside: avoid-page;
   }
 
-  .vml-print-keep-with-next {
+  .vml-static-paged .vml-print-keep-with-next {
     break-after: avoid-page;
   }
 }
@@ -2213,6 +2240,98 @@ body.vml-is-dragging * {
 .is-mobile .vml-callout-image__resize {
   opacity: 1;
 }
+.vml-static-content .vml-callout-image__resize {
+  display: none;
+}
 @media print {
   .vml-callout-image__resize { display: none; }
+}
+
+/* Desktop PNG capture overlay (static continuous export) */
+.vml-png-host {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: var(--background-primary);
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.vml-png-host--capturing *,
+.vml-png-host--capturing *::before,
+.vml-png-host--capturing *::after {
+  animation-play-state: paused !important;
+  transition: none !important;
+  caret-color: transparent !important;
+}
+
+.vml-png-bar {
+  flex: 0 0 auto;
+  width: 100%;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 0 12px;
+  box-sizing: border-box;
+  background: var(--background-secondary);
+  border-bottom: 1px solid var(--background-modifier-border);
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+}
+
+.vml-png-status {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vml-png-cancel {
+  flex: 0 0 auto;
+  cursor: pointer;
+}
+
+.vml-png-sentinel {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  border-radius: 0;
+  background-color: var(--vml-png-sentinel-color, #ff00ff);
+}
+
+.vml-png-viewport {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  box-sizing: border-box;
+  background: var(--background-primary);
+  scrollbar-width: none;
+}
+
+.vml-png-viewport::-webkit-scrollbar {
+  display: none;
+}
+
+.vml-png-sheet.markdown-preview-view {
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  width: var(--vml-png-sheet-width, 800px);
+  max-width: 100%;
+  height: auto;
+  min-height: 0;
+  overflow: visible;
+  padding: var(--vml-png-sheet-pad-y, 32px) var(--vml-png-sheet-pad-x, 32px);
+  background: var(--background-primary);
+  color: var(--text-normal);
+  position: relative;
 }

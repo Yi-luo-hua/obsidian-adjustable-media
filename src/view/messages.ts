@@ -462,6 +462,70 @@ const MESSAGES = {
     zh: "移除所有笔记中的布局块注释…",
     en: "Remove layout comments from all notes…",
   },
+  cmdExportPng: {
+    zh: "导出为 PNG",
+    en: "Export as PNG",
+  },
+  exportPngPreparing: {
+    zh: "正在渲染页面准备导出 PNG…",
+    en: "Rendering note for PNG export…",
+  },
+  exportPngCapturing: {
+    zh: "正在截取 PNG（{current}/{total}）…",
+    en: "Capturing PNG ({current}/{total})…",
+  },
+  exportPngSaving: {
+    zh: "正在保存 PNG…",
+    en: "Saving PNG…",
+  },
+  exportPngBusy: {
+    zh: "已有 PNG 导出正在进行，请等待完成或取消后再试。",
+    en: "A PNG export is already in progress. Wait for it to finish or cancel it first.",
+  },
+  exportPngEmpty: {
+    zh: "当前笔记没有可导出的内容。",
+    en: "Nothing to export in the current note.",
+  },
+  exportPngEmptySelection: {
+    zh: "当前选区没有可导出的内容。",
+    en: "The current selection has nothing to export.",
+  },
+  exportPngSaved: {
+    zh: "已导出 PNG：{path}",
+    en: "Exported PNG: {path}",
+  },
+  exportPngSavedParts: {
+    zh: "已导出 {count} 张 PNG：{first} … {last}",
+    en: "Exported {count} PNG files: {first} … {last}",
+  },
+  exportPngCanceled: {
+    zh: "已取消 PNG 导出。",
+    en: "PNG export canceled.",
+  },
+  exportPngPartialCanceledOne: {
+    zh: "已取消 PNG 导出；取消前已保存 1 张：{path}",
+    en: "PNG export canceled. Saved 1 file before canceling: {path}",
+  },
+  exportPngPartialCanceledMany: {
+    zh: "已取消 PNG 导出；取消前已保存 {count} 张：{first} … {last}",
+    en: "PNG export canceled. Saved {count} files before canceling: {first} … {last}",
+  },
+  exportPngFailed: {
+    zh: "PNG 导出失败，请重试。",
+    en: "PNG export failed. Please try again.",
+  },
+  exportPngPartialFailedOne: {
+    zh: "PNG 导出未完成；失败前已保存 1 张：{path}",
+    en: "PNG export failed before finishing. Saved 1 file: {path}",
+  },
+  exportPngPartialFailedMany: {
+    zh: "PNG 导出未完成；失败前已保存 {count} 张：{first} … {last}",
+    en: "PNG export failed before finishing. Saved {count} files: {first} … {last}",
+  },
+  exportPngDesktopOnly: {
+    zh: "导出为 PNG 仅支持桌面版 Obsidian。",
+    en: "Export as PNG is only available on desktop.",
+  },
   wrapNothing: {
     zh: "选中的内容不能包成布局块：它已经在布局块里，含有代码、公式或注释，文字夹在两行图片之间，或者从缩进的行开始、只有缩进的图片行（它们属于列表或缩进代码）。",
     en: "The selection cannot be wrapped: it is already in a layout, holds code, math or comments, has text between two rows of media, or starts on an indented line or holds only indented media lines (part of a list or indented code).",

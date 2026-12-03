@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import * as sourcePlanMod from "../src/export/sourcePlan.ts";
+import * as formatV2Mod from "../src/format/v2.ts";
+import * as crossrefMod from "../src/markdown/crossref.ts";
 import * as printMod from "../src/markdown/print.ts";
 import * as modelMod from "../src/layout/model.ts";
 import * as floatOrderMod from "../src/layout/floatOrder.ts";
@@ -32,6 +35,7 @@ class PrintDom {
   display = "block";
   fontSize = "16px";
   lineHeight = "24px";
+  isConnected = true;
   rect: { width: number; height: number } | ((el: PrintDom) => { width: number; height: number }) = { width: 800, height: 100 };
   clientWidthValue: number | ((el: PrintDom) => number) = 0;
   scrollWidthValue: number | ((el: PrintDom) => number) = 0;
@@ -301,12 +305,24 @@ class FakeTFile {
 
 class FakeRenderChild {
   containerEl: PrintDom;
+  loaded = false;
   unloaded = false;
+  cleanups: Array<() => void> = [];
   constructor(el: PrintDom) {
     this.containerEl = el;
   }
+  load(): void {
+    this.loaded = true;
+  }
+  register(cb: () => void): void {
+    this.cleanups.push(cb);
+  }
   unload(): void {
+    if (this.unloaded) return;
     this.unloaded = true;
+    const fns = [...this.cleanups];
+    this.cleanups = [];
+    for (const fn of fns) fn();
   }
 }
 
@@ -390,54 +406,82 @@ async function createPrintHarness(options: HarnessOptions) {
     return root;
   };
 
-  const mod = await mockedModule<{
-    renderPrintLayouts: (app: unknown, el: PrintDom, ctx: unknown) => Promise<void>;
-  }>(
-    new URL("../src/view/printView.ts", import.meta.url),
-    {
-      obsidian: {
-        TFile: FakeTFile,
-        MarkdownRenderChild: FakeRenderChild,
-        MarkdownRenderer: {
-          async render(_app: unknown, md: string, content: PrintDom) {
-            markdownRenderCount += 1;
-            lastRenderedMarkdown = md;
-            if (options.renderMarkdown) {
-              await options.renderMarkdown(md, content);
-            } else {
-              defaultRenderMarkdown(md, content);
-            }
-          },
-        },
+  const layoutViewDeps = {
+    renderLayout: (slot: PrintDom, opts: {
+      model: modelMod.LayoutModel;
+      effectiveSkip: number | null;
+      renderTasks?: Promise<void>[];
+    }) => (options.renderLayoutImpl ?? defaultRenderLayout)(slot, opts),
+    applySizing: (root: PrintDom, model: modelMod.LayoutModel) => {
+      appliedSizing.push({ root, model });
+    },
+  };
+  const calloutViewDeps = {
+    applyCalloutImageWidths: (_app: unknown, target: PrintDom, _path: string, sources: unknown[]) => {
+      calloutCalls.push({ target, count: sources.length });
+      return [];
+    },
+  };
+  const sharedGlobals = {
+    AbortController,
+    crypto: { randomUUID: () => "tok" },
+    console: {
+      error: (...args: unknown[]) => {
+        consoleErrors.push(args);
       },
-      "../markdown/print.ts": printMod,
-      "../layout/model.ts": modelMod,
+    },
+  };
+  const obsidianMock = {
+    TFile: FakeTFile,
+    MarkdownRenderChild: FakeRenderChild,
+    MarkdownRenderer: {
+      async render(_app: unknown, md: string, content: PrintDom) {
+        markdownRenderCount += 1;
+        lastRenderedMarkdown = md;
+        if (options.renderMarkdown) {
+          await options.renderMarkdown(md, content);
+        } else {
+          defaultRenderMarkdown(md, content);
+        }
+      },
+    },
+  };
+
+  const printPaginationMod = await mockedModule<Record<string, unknown>>(
+    new URL("../src/view/printPagination.ts", import.meta.url),
+    {
       "../layout/floatOrder.ts": floatOrderMod,
-      "../layout/calloutImages.ts": calloutImagesMod,
+      "../layout/model.ts": modelMod,
+      "../markdown/print.ts": printMod,
+      "./layoutView.ts": layoutViewDeps,
+    },
+    sharedGlobals,
+  );
+
+  const staticExportMod = await mockedModule<{
+    renderStaticExport: (app: unknown, req: unknown) => { ready: Promise<void>; dispose(): void };
+    renderPrintStaticExport: (app: unknown, req: unknown, opts?: unknown) => { ready: Promise<void>; dispose(): void };
+    isInsideStaticExport: (el: PrintDom) => boolean;
+  }>(
+    new URL("../src/view/staticExport.ts", import.meta.url),
+    {
+      obsidian: obsidianMock,
+      "../export/sourcePlan.ts": sourcePlanMod,
+      "../layout/floatOrder.ts": floatOrderMod,
+      "../layout/model.ts": modelMod,
+      "../markdown/crossref.ts": crossrefMod,
+      "../markdown/print.ts": printMod,
+      "./calloutImages.ts": calloutViewDeps,
       "./crossrefView.ts": {
         refContextOf: () => undefined,
         numbered: (md: string) => md,
         markCaptions: () => {},
       },
-      "./layoutView.ts": {
-        renderLayout: (slot: PrintDom, opts: {
-          model: modelMod.LayoutModel;
-          effectiveSkip: number | null;
-          renderTasks?: Promise<void>[];
-        }) => (options.renderLayoutImpl ?? defaultRenderLayout)(slot, opts),
-        applySizing: (root: PrintDom, model: modelMod.LayoutModel) => {
-          appliedSizing.push({ root, model });
-        },
-      },
+      "./layoutView.ts": layoutViewDeps,
       "./messages.ts": {
         blockWarning: () => null,
       },
-      "./calloutImages.ts": {
-        applyCalloutImageWidths: (_app: unknown, target: PrintDom, _path: string, sources: unknown[]) => {
-          calloutCalls.push({ target, count: sources.length });
-          return [];
-        },
-      },
+      "./printPagination.ts": printPaginationMod,
       "./readingLists.ts": {
         wrapPrintLists: (roots: readonly PrintDom[]) => {
           wrappedPrintLists.push(...roots);
@@ -445,14 +489,22 @@ async function createPrintHarness(options: HarnessOptions) {
         },
       },
     },
+    sharedGlobals,
+  );
+
+  const mod = await mockedModule<{
+    renderPrintLayouts: (app: unknown, el: PrintDom, ctx: unknown) => Promise<void>;
+  }>(
+    new URL("../src/view/printView.ts", import.meta.url),
     {
-      crypto: { randomUUID: () => "tok" },
-      console: {
-        error: (...args: unknown[]) => {
-          consoleErrors.push(args);
-        },
-      },
+      obsidian: obsidianMock,
+      "../export/sourcePlan.ts": sourcePlanMod,
+      "../format/v2.ts": formatV2Mod,
+      "../layout/calloutImages.ts": calloutImagesMod,
+      "./calloutImages.ts": calloutViewDeps,
+      "./staticExport.ts": staticExportMod,
     },
+    sharedGlobals,
   );
 
   const app = {
@@ -482,9 +534,11 @@ async function createPrintHarness(options: HarnessOptions) {
     calloutCalls,
     wrappedPrintLists,
     consoleErrors,
+    staticExportMod,
     get markdownRenderCount() { return markdownRenderCount; },
     get lastRenderedMarkdown() { return lastRenderedMarkdown; },
     run: () => mod.renderPrintLayouts(app, el, ctx),
+    runOn: (target: PrintDom) => mod.renderPrintLayouts(app, target, ctx),
   };
 }
 
@@ -827,13 +881,13 @@ test("waitForPrintMedia bounds stalled img.decode() with one shared timer, settl
       pendingImg.naturalWidth = 120;
       pendingImg.decode = () => new Promise<void>(() => {});
 
-      const erroredVideo = row.createEl("video");
+      const erroredVideo = row.createEl("video", { attr: { src: "broken.mp4" } });
       erroredVideo.readyState = 0;
       erroredVideo.error = { code: 4 };
 
-      const noSourceVideo = row.createEl("video");
-      noSourceVideo.readyState = 0;
-      noSourceVideo.networkState = 3;
+      const sourcelessVideo = row.createEl("video");
+      sourcelessVideo.readyState = 0;
+      sourcelessVideo.networkState = 0;
 
       return root;
     },
@@ -846,22 +900,22 @@ test("waitForPrintMedia bounds stalled img.decode() with one shared timer, settl
   };
   let finished = false;
   const runPromise = h.run().then(() => { finished = true; });
-  // Let microtasks reach waitForPrintMedia.
+  // Let microtasks reach waitForStaticResources.
   await tick();
   assert.equal(finished, false);
-  // Only the two image 5000ms timers should exist (errored/no-source videos settled immediately!).
-  assert.deepEqual([...h.win.timers.values()].map((t) => t.ms), [5000, 5000]);
+  // One unified 15000ms deadline timer covers both hanging images (errored/no-source videos settled immediately!).
+  assert.deepEqual([...h.win.timers.values()].map((t) => t.ms), [15000]);
 
-  // Triggering load on pendingImg must NOT schedule a second timer — it shares the original 5000ms timer.
+  // Triggering load on pendingImg must NOT schedule a second timer — it shares the unified deadline timer.
   pendingImg!.emit("load");
   await tick();
-  assert.equal(h.win.timers.size, 2);
+  assert.equal(h.win.timers.size, 1);
 
-  // Flushing the 5000ms deadline unblocks both hanging decode() promises cleanly.
-  h.win.flushTimers(5000);
+  // Flushing the unified deadline unblocks both hanging decode() promises cleanly.
+  h.win.flushTimers(15000);
   await runPromise;
   assert.equal(finished, true);
-  // Font timer was cleared in finally when fonts.ready resolved immediately -> zero leaked timers.
+  // Unified timer was cleared in finally -> zero leaked timers.
   assert.equal(h.win.timers.size, 0);
 
   // Case 2: detached document (doc.defaultView === null) with never-resolving doc.fonts.ready returns immediately.
@@ -872,4 +926,56 @@ test("waitForPrintMedia bounds stalled img.decode() with one shared timer, settl
   });
   await detached.run();
   assert.ok(detached.el.querySelector(".vml-print-content"));
+  assert.ok(detached.el.querySelector(".vml-static-paged"));
+});
+
+test("printView respects isInsideStaticExport re-entrancy guard inside .print containers", async () => {
+  const markdown = '<!-- vml -->\n![[a.png]]\n<!-- /vml -->';
+  const h = await createPrintHarness({ markdown });
+
+  // Case 1: cooperative exporter mounts static export directly inside `.print > .markdown-preview-view`.
+  const handle = h.staticExportMod.renderStaticExport(h.app, {
+    source: markdown,
+    sourcePath: "note.md",
+    container: h.el,
+    mode: "paged",
+  });
+  await handle.ready;
+  assert.equal(h.markdownRenderCount, 1);
+
+  // Calling renderPrintLayouts on the container OR on a nested preview view inside `.vml-static-content` must no-op.
+  await h.run();
+  assert.equal(h.markdownRenderCount, 1);
+
+  const staticRoot = h.el.querySelector(".vml-static-content")!;
+  const nestedPreview = staticRoot.createDiv({ cls: "markdown-preview-view" });
+  assert.equal(h.staticExportMod.isInsideStaticExport(nestedPreview), true);
+  await h.runOn(nestedPreview);
+  assert.equal(h.markdownRenderCount, 1);
+
+  handle.dispose();
+  assert.equal(h.el.querySelector(".vml-static-content"), null);
+});
+
+test("printView allows detached and zero-width .print hosts while public renderStaticExport keeps strict checks", async () => {
+  const markdown = '<!-- vml -->\n![[a.png]]\n<!-- /vml -->';
+  const h = await createPrintHarness({ markdown });
+  h.el.isConnected = false;
+  h.el.rect = { width: 0, height: 0 };
+
+  // Public renderStaticExport still strictly rejects detached / zero-width containers.
+  const rejected = h.staticExportMod.renderStaticExport(h.app, {
+    source: markdown,
+    sourcePath: "note.md",
+    container: h.el,
+    mode: "paged",
+  });
+  await assert.rejects(() => rejected.ready, /connected/i);
+
+  // printView's `.print` adapter succeeds cleanly (e.g. Better Export PDF detached preview hosts).
+  await h.run();
+  assert.ok(h.el.querySelector(".vml-static-content"));
+  assert.ok(h.el.querySelector(".vml-static-paged"));
+  assert.ok(h.el.querySelector(".vml-print-content"));
+  assert.equal(h.el.querySelectorAll(".vml-layout").length, 1);
 });

@@ -12,7 +12,7 @@ export function wrapReadingLists(section: HTMLElement, collapse?: (event: MouseE
   return wrapListRoots(roots, collapse, source);
 }
 
-/** Static export helper: wrap only the specific lists adjacent to active print floats. */
+/** Static export helper: wrap only the specific lists adjacent to active floats (both continuous and paged modes). */
 export function wrapPrintLists(roots: readonly HTMLElement[]): () => void {
   return wrapListRoots(roots, undefined, undefined, true);
 }
@@ -184,8 +184,8 @@ function wrapListRoots(roots: readonly HTMLElement[], collapse?: (event: MouseEv
     if (stopped) return;
     stopped = true;
     for (const root of roots) {
-      const current = prepared.get(root)!;
-      if (--current.users > 0) continue;
+      const current = prepared.get(root);
+      if (!current || --current.users > 0) continue;
       for (const cleanup of current.cleanups) cleanup();
       for (const row of current.rows) row.replaceWith(...Array.from(row.childNodes));
       root.removeClass("vml-rv-list");

@@ -1,5 +1,7 @@
-import { findV2Blocks, isDrawable, type V2Block } from "../format/v2.ts";
-import { scanMarkdownContainers, scanMarkdownLines, type LineContext } from "./lineContext.ts";
+import { isSafeBlockId, planStaticExport } from "../export/sourcePlan.ts";
+import type { V2Block } from "../format/v2.ts";
+
+export { isSafeBlockId };
 
 /** What a top-level element of the export is, as far as page breaks go. */
 export type PrintElementKind = "heading" | "float" | "layout-block" | "other";
@@ -41,13 +43,6 @@ export type PrintBlockDisposition =
   | "keep-block"
   | "break-rows"
   | "flow-text";
-
-const SAFE_BLOCK_ID = /^[A-Za-z0-9-]+$/;
-
-/** Whether a block-reference identifier is safe to emit inside an HTML `id` attribute. */
-export function isSafeBlockId(id: string): boolean {
-  return SAFE_BLOCK_ID.test(id);
-}
 
 const DISPOSITION_SAFETY: Record<PrintBlockDisposition, number> = {
   "keep-float": 0,
@@ -142,161 +137,12 @@ export function classifyPrintBlockAcrossWidths(
  * the vault's Markdown is never rewritten.
  */
 export function printPlan(text: string, token: string, anchors: readonly PrintBlockAnchor[] = []): PrintPlanResult {
-  const lines = text.split("\n");
-  const blocks = findV2Blocks(lines).filter(isDrawable);
-  const slotAnchors: string[][] = blocks.map(() => []);
-  const outsideAnchors: PrintBlockAnchor[] = [];
-  const seenIds = new Set<string>();
-
-  for (const anchor of anchors) {
-    if (!SAFE_BLOCK_ID.test(anchor.id)) {
-      continue;
-    }
-    const key = anchor.id.toLowerCase();
-    if (seenIds.has(key)) {
-      continue;
-    }
-    seenIds.add(key);
-    const startLine = Math.min(anchor.startLine, anchor.endLine);
-    const endLine = Math.max(anchor.startLine, anchor.endLine);
-    const overlapIndex = blocks.findIndex((block) => startLine <= block.closeLine && endLine >= block.openLine);
-    if (overlapIndex >= 0) {
-      slotAnchors[overlapIndex].push(anchor.id);
-    } else {
-      outsideAnchors.push({ id: anchor.id, startLine, endLine });
-    }
-  }
-
-  const prefixByLine = new Map<number, string[]>();
-  let contexts: LineContext[] = [];
-  let topLevel: boolean[] = [];
-  let originalLines: string[] = [];
-
-  if (outsideAnchors.length > 0) {
-    contexts = scanMarkdownLines(lines);
-    topLevel = scanMarkdownContainers(lines).topLevel;
-    originalLines = [...lines];
-
-    for (const anchor of outsideAnchors) {
-      const span = `<span id="^${anchor.id}" class="blockid"></span>`;
-      const trailingMarker = new RegExp(`(^|[ \\t])(\\^${escapeRegExp(anchor.id)})([ \\t]*\\r?)$`, "i");
-      let placed = false;
-      const from = Math.max(0, anchor.startLine);
-      const to = Math.min(lines.length - 1, anchor.endLine);
-      for (let line = to; line >= from; line -= 1) {
-        if (contexts[line] !== "text") {
-          continue;
-        }
-        if (trailingMarker.test(lines[line])) {
-          lines[line] = lines[line].replace(
-            trailingMarker,
-            (_match, lead: string, rawMarker: string, trail: string) => `${lead}${span} ${rawMarker}${trail}`,
-          );
-          placed = true;
-          break;
-        }
-      }
-      if (!placed && from < lines.length) {
-        const list = prefixByLine.get(from) ?? [];
-        list.push(span);
-        prefixByLine.set(from, list);
-      }
-    }
-  }
-
-  // Splice layout placeholders and outside prefix anchors together from bottom to top.
-  for (let index = blocks.length - 1; index >= 0; index -= 1) {
-    const block = blocks[index];
-    lines.splice(block.openLine, block.closeLine - block.openLine + 1,
-      "", `<div data-vml-print="${token}-${index}"></div>`, "");
-  }
-
-  const shiftedPrefixes = [...prefixByLine.entries()].sort((a, b) => b[0] - a[0]);
-  for (const [originalLine, spans] of shiftedPrefixes) {
-    const delta = blocks.reduce((offset, block) => (
-      block.closeLine < originalLine ? offset + (3 - (block.closeLine - block.openLine + 1)) : offset
-    ), 0);
-    const targetLine = originalLine + delta;
-    if (targetLine >= 0 && targetLine < lines.length) {
-      lines[targetLine] = insertPrefixAnchors(
-        lines[targetLine],
-        spans,
-        contexts[originalLine] ?? "text",
-        topLevel[originalLine] ?? true,
-        originalLine > 0 ? originalLines[originalLine - 1] : undefined,
-      );
-    }
-  }
-
-  return { markdown: lines.join("\n"), blocks, slotAnchors };
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function insertPrefixAnchors(
-  line: string,
-  spans: readonly string[],
-  context: LineContext,
-  isTopLevel: boolean,
-  prevLine: string | undefined,
-): string {
-  const joined = spans.join("");
-  const cr = line.endsWith("\r") ? "\r" : "";
-  const stripped = cr ? line.slice(0, -1) : line;
-
-  if (context === "text") {
-    const listMatch = /^((?:[ \t]*>[ \t]?)*[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)(.*)$/.exec(stripped);
-    if (listMatch) {
-      return `${listMatch[1]}${joined}${listMatch[2]}${cr}`;
-    }
-  }
-
-  const quoteMatch = /^((?:[ \t]*>[ \t]?)+)(.*)$/.exec(stripped);
-  if (quoteMatch) {
-    const quotePrefix = quoteMatch[1];
-    const rest = quoteMatch[2];
-    const prevQuotePrefix = prevLine !== undefined ? /^((?:[ \t]*>[ \t]?)+)/.exec(prevLine)?.[1] : undefined;
-    if (context === "text") {
-      const specialBlock = rest.trim() === ""
-        || /^\[![^\]]+\]/.test(rest)
-        || /^\|/.test(rest)
-        || /^([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(rest);
-      if (specialBlock) {
-        if (prevQuotePrefix) {
-          return `${prevQuotePrefix}${joined}\n${prevQuotePrefix}\n${line}`;
-        }
-        return `${joined}\n\n${line}`;
-      }
-      const headingMatch = /^(#{1,6}[ \t]+)(.*)$/.exec(rest);
-      if (headingMatch) {
-        return `${quotePrefix}${headingMatch[1]}${joined}${headingMatch[2]}${cr}`;
-      }
-      return `${quotePrefix}${joined}${rest}${cr}`;
-    }
-    if (prevQuotePrefix) {
-      return `${prevQuotePrefix}${joined}\n${prevQuotePrefix}\n${line}`;
-    }
-    return `${joined}\n\n${line}`;
-  }
-
-  if (!isTopLevel) {
-    const indentMatch = /^([ \t]*)(.*)$/.exec(stripped);
-    const indent = indentMatch?.[1] ?? "";
-    const rest = indentMatch?.[2] ?? stripped;
-    if (
-      context === "text"
-      && rest.trim() !== ""
-      && !/^(?:\||#{1,6}(?:[ \t]|$))/.test(rest)
-      && !/^([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(rest)
-    ) {
-      return `${indent}${joined}${rest}${cr}`;
-    }
-    return `${indent}${joined}\n${indent}\n${line}`;
-  }
-
-  return `${joined}\n\n${line}`;
+  const plan = planStaticExport(text, token, { anchors, stripFrontmatter: false });
+  return {
+    markdown: plan.markdown,
+    blocks: plan.blocks,
+    slotAnchors: plan.slotAnchors,
+  };
 }
 
 /**

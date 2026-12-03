@@ -79,7 +79,7 @@ export function numbered(markdown: string, refs: RefContext | undefined): string
  * are figures; a caption stays in the same column as the figure, table or equation next to it
  * (styles.css), which is marked for that.
  */
-export function markCaptions(el: HTMLElement, markdown: string): void {
+export function markCaptions(el: HTMLElement, markdown: string, leadingContext: LineContext = "text"): void {
   for (const paragraph of Array.from(el.querySelectorAll<HTMLElement>(":scope > p"))) {
     const only = paragraph.children.length === 1 ? paragraph.firstElementChild : null;
     if (only?.hasClass("internal-embed") && paragraph.textContent?.trim() === "") {
@@ -103,7 +103,7 @@ export function markCaptions(el: HTMLElement, markdown: string): void {
   if (!mayHaveRefs(markdown)) {
     return;
   }
-  const labels = equationLabels(markdown);
+  const labels = equationLabels(markdown, leadingContext);
   Array.from(el.querySelectorAll<HTMLElement>(".math-block")).forEach((math, index) => {
     const label = labels[index];
     if (label) {

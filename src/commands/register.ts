@@ -1,15 +1,17 @@
-import { Modal, Notice, type App, type Editor, type Plugin, type TFile } from "obsidian";
+import { Modal, Notice, Platform, type App, type Editor, type Plugin, type TFile } from "obsidian";
 
+import type { ExportApiV1 } from "../export/contract.ts";
 import { findV2Blocks, type V2Block } from "../format/v2.ts";
 import { isEditable, planUnwrap, planUnwrapAll, type LineChange } from "../layout/edits.ts";
 import { writeBlockEdits } from "../layout/writeBack.ts";
 import { fileOfEditor } from "../view/obsidianInternals.ts";
 import { reportWriteError, t } from "../view/messages.ts";
 import { addTableCellWrapItem } from "../view/tableMenu.ts";
+import { registerExportPngCommand } from "./exportPng.ts";
 import { lineChangeEdit, blockAt, planMergeWithNext, planWrapSelection, selectedLines } from "./plans.ts";
 import { planTextColumnBreak } from "./textColumnBreak.ts";
 
-export function registerCommands(plugin: Plugin): void {
+export function registerCommands(plugin: Plugin, exportV1?: ExportApiV1): void {
   plugin.addCommand({
     id: "insert-column-break",
     name: t("insertColumnBreak"),
@@ -95,6 +97,10 @@ export function registerCommands(plugin: Plugin): void {
       void openRemoveAll(plugin.app).catch(reportWriteError);
     },
   });
+
+  if (Platform.isDesktopApp && exportV1) {
+    registerExportPngCommand(plugin, exportV1);
+  }
 }
 
 function writeCommandChange(plugin: Plugin, editor: Editor, file: TFile | null, change: LineChange, finishWrapping = false): void {

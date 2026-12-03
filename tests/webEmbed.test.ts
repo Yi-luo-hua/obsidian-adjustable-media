@@ -261,14 +261,14 @@ test("HTML sections spanning closers, adjacent layouts and trailing prose keep e
   assert.equal(webSectionPlan(lines, blocks, 1, 2, 'test'), null);
 });
 
-test("print renders web links without starting external frames or native provider rendering", async () => {
+test("static export renders web links without starting external frames or native provider rendering", async () => {
   const links: string[] = [];
   class Element {
     createDiv() { return new Element(); }
     toggleClass() {} addClass() {} setCssProps() {}
     querySelectorAll() { return []; }
   }
-  const unexpected = () => { throw new Error('Printing must not load external content'); };
+  const unexpected = () => { throw new Error('Static export must not load external content'); };
   const module = await mockedModule<{ renderLayout(el: unknown, options: unknown): void }>(new URL('../src/view/layoutView.ts', import.meta.url), {
     obsidian: { MarkdownRenderer: { render: unexpected } }, '../format/v2.ts': format, '../layout/model.ts': models, '../layout/rowGeometry.ts': rowGeometry,
     '../layout/viewProjection.ts': {}, '../markdown/textColumns.ts': {}, './crossrefView.ts': {},
@@ -276,6 +276,6 @@ test("print renders web links without starting external frames or native provide
     './webEmbed.ts': { renderWebFrame: unexpected, renderWebLink: (_el: unknown, embed: format.V2Embed) => links.push(embed.target) },
   });
   const block = blockOf(youtube + '\n' + native, [{ items: 2 }]);
-  module.renderLayout(new Element(), { app: {}, sourcePath: 'note.md', model: modelFromBlock(block), editable: false, warning: null, print: true });
+  module.renderLayout(new Element(), { app: {}, sourcePath: 'note.md', model: modelFromBlock(block), editable: false, warning: null, staticExport: true });
   assert.equal(links.length, 2);
 });

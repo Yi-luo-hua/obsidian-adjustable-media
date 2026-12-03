@@ -30,7 +30,12 @@ export interface LayoutViewOptions {
   refs?: RefContext;
   /** Export waits for the Markdown inside the layout before printing. */
   renderTasks?: Promise<void>[];
-  print?: boolean;
+  /** Static export renders web embeds as links without starting live iframes. */
+  staticExport?: boolean;
+  /** When true, video elements request `preload="auto"` at creation time so first frames decode promptly. */
+  waitForVideoFrames?: boolean;
+  /** Optional abort signal to cancel pending async diagram/Markdown render waits cleanly. */
+  signal?: AbortSignal;
   /** Live Preview draws visible crops and uses the source rectangle for offscreen measurements. */
   pdfRegions?: "visible" | "measure";
 }
@@ -172,15 +177,24 @@ function renderText(root: HTMLElement, side: TextSide, markdown: string, options
 
 /** Draws Markdown with its numbers into `el`, captions and figures marked; without a component, nothing. */
 function renderMarkdown(el: HTMLElement, markdown: string, options: LayoutViewOptions, rendered?: () => void | Promise<void>): boolean {
-  const { component } = options;
-  if (!component) {
+  const { component, signal } = options;
+  if (!component || signal?.aborted) {
     return false;
   }
   let active = true;
-  component.register(() => { active = false; });
+  const stop = (): void => { active = false; };
+  component.register(stop);
+  signal?.addEventListener("abort", stop, { once: true });
   const render = /\.excalidraw(?:\.md)?(?:[#|\] )>]|$)/i.test(markdown) ? renderExcalidrawMarkdown : MarkdownRenderer.render.bind(MarkdownRenderer);
   const task = render(options.app, numbered(markdown, options.refs), el, options.sourcePath, component)
-    .then(() => { if (!active) return; markCaptions(el, markdown); return rendered?.(); });
+    .then(() => {
+      if (!active || signal?.aborted) return;
+      markCaptions(el, markdown);
+      return rendered?.();
+    })
+    .finally(() => {
+      signal?.removeEventListener("abort", stop);
+    });
   options.renderTasks?.push(task);
   return true;
 }
@@ -338,7 +352,7 @@ function renderItem(rowEl: HTMLElement, row: LayoutRow, item: LayoutItem, index:
   if (item.embed.kind === "web") {
     itemEl.addClass("vml-item--web");
     const web = mediaHost.createDiv({ cls: "vml-item__media vml-item__web markdown-rendered" });
-    if (options.print) renderWebLink(web, item.embed);
+    if (options.staticExport) renderWebLink(web, item.embed);
     else {
       if (item.embed.syntax === "iframe") renderWebFrame(web, item.embed);
       else renderMarkdown(web, item.embed.raw, options);
@@ -381,7 +395,7 @@ function renderItem(rowEl: HTMLElement, row: LayoutRow, item: LayoutItem, index:
     renderMarkdown(diagram, markdown, options, () => waitForDiagram(diagram, options.component!, (size) => {
       setBounded(diagramSizes, sizeKey, size, MAX_MEDIA_SIZES);
       applySize(size);
-    }));
+    }, options.signal));
   } else if (!media) {
     mediaHost.createDiv({ cls: "vml-item__missing", text: t("missingMedia", { target: item.embed.target }) });
   } else if (item.embed.kind === "pdf") {
@@ -424,9 +438,11 @@ function renderItem(rowEl: HTMLElement, row: LayoutRow, item: LayoutItem, index:
         cls: "vml-item__media", attr: { playsinline: "", src: videoPreviewUrl(media.url), ...size },
       });
       mediaKeys.set(video, media.url);
-      video.controls = true;
-      isolateMediaControls(video);
-      video.preload = "metadata";
+      video.controls = !options.staticExport;
+      if (!options.staticExport) {
+        isolateMediaControls(video);
+      }
+      video.preload = options.waitForVideoFrames ? "auto" : "metadata";
       video.addEventListener("loadedmetadata", () => remember(itemEl, video, media.url, video.videoWidth, video.videoHeight, !single), { once: true });
       el = video;
     }
@@ -451,26 +467,59 @@ function renderCaption(parent: HTMLElement, cls: string, { text, align, scale }:
 }
 
 /** Hidden widgets defer native Mermaid processing until insertion, beyond MarkdownRenderer.render. */
-function waitForDiagram(diagram: HTMLElement, component: Component, sized: (size: MediaSize) => void): Promise<void> {
+function waitForDiagram(
+  diagram: HTMLElement,
+  component: Component,
+  sized: (size: MediaSize) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.resolve();
+  }
+  const isReady = (): boolean => {
+    const box = diagram.querySelector<SVGSVGElement>(".mermaid > svg")?.viewBox.baseVal;
+    const failed = diagram.querySelector("code.language-mermaid")?.textContent?.startsWith("Error parsing Mermaid diagram!");
+    if (box && box.width > 0 && box.height > 0) {
+      sized({ width: box.width, height: box.height });
+      diagram.removeClass("vml-item__diagram--pending");
+      return true;
+    }
+    if (failed) {
+      diagram.removeClass("vml-item__diagram--pending");
+      return true;
+    }
+    return false;
+  };
+  if (isReady()) {
+    return Promise.resolve();
+  }
   return new Promise((resolve) => {
-    const observer = new (diagram.win as Window & typeof window).MutationObserver(check);
+    const win = diagram.win as (Window & typeof window) | undefined;
+    const ObserverCtor = win?.MutationObserver;
+    if (!ObserverCtor) {
+      resolve();
+      return;
+    }
     let finished = false;
+    let observer: MutationObserver | null = null;
     function finish(): void {
       if (finished) return;
       finished = true;
-      observer.disconnect();
+      observer?.disconnect();
+      observer = null;
+      signal?.removeEventListener("abort", finish);
       resolve();
     }
     function check(): void {
-      const box = diagram.querySelector<SVGSVGElement>(".mermaid > svg")?.viewBox.baseVal;
-      const failed = diagram.querySelector("code.language-mermaid")?.textContent?.startsWith("Error parsing Mermaid diagram!");
-      if (box && box.width > 0 && box.height > 0) sized({ width: box.width, height: box.height });
-      else if (!failed) return;
-      diagram.removeClass("vml-item__diagram--pending");
-      finish();
+      if (finished) return;
+      if (signal?.aborted || isReady()) {
+        finish();
+      }
     }
+    observer = new ObserverCtor(check);
     observer.observe(diagram, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "viewBox"] });
     component.register(finish);
+    signal?.addEventListener("abort", finish, { once: true });
     check();
   });
 }

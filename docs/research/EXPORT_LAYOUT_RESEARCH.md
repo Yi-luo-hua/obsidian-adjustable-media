@@ -1,6 +1,6 @@
 # PDF 与图片导出排版研究与方案设计
 
-> 状态：研究、实测与架构收敛完成，已确认**路线 A（三端统一多图行几何规则）**并启动 Phase 1 实施（2026-12-02，开发分支 `feat/export-and-unified-multirow`）。本文汇总用户反馈、源码级根因定位、排版引擎设计借鉴、专用测试库（`vml-test-vault`）实测证据，以及与 Codex（`gpt-6.2-astra` / `high`）两轮架构讨论后的定型方案。
+> 状态：研究、实测与架构收敛完成，**Phase 1（路线 A 三端统一多图几何与 PDF 分页重构）与 Phase 2（静态导出核心、合作接口与内置桌面 PNG 导出）均已在分支 `feat/export-and-unified-multirow` 完成实施与真机验收**（2026-12-03）。本文汇总用户反馈、源码级根因定位、排版引擎设计借鉴、专用测试库（`vml-test-vault`）实测证据，以及与 Codex（`gpt-6.2-astra` / `high`）两轮架构讨论后的定型方案。
 
 ## 1. 问题背景与用户反馈
 
@@ -259,4 +259,49 @@
 
 - **未在真实第三方 Better Export PDF 插件中做端到端导出复测**：测试库未安装该第三方插件，本次已通过单元测试验证 `printPlan` 对块前／块后／块内 `.blockid` 锚点注入与去重逻辑，并在 Obsidian 测试库核验了 `metadataCache.getFileCache(file).blocks` 索引格式。
 - **未做移动端真机与第三方主题（如 Maple / Blue Topaz）本轮导出复测**：桌面默认主题已验证；移动端继续共用同一纯 CSS 比例盒与渲染核心，未引入桌面专属 API。
-- **Phase 2（内置桌面 PNG 导出与合作接口）、Phase 3（纸面宽度预览）与 Phase 4（Typst/LaTeX Filter）尚未开始**。
+- **Phase 2 已在下方第 8 节完成实施与验收；Phase 3（纸面宽度预览）与 Phase 4（Typst/LaTeX Filter）尚未开始**。
+
+---
+
+## 8. Phase 2 实施与真机验证记录（2026-12-03）
+
+分支：`feat/export-and-unified-multirow`。
+
+### 8.1 架构与模块拆分
+
+- **静态导出核心与合作接口（`export-core`）**：
+  - [src/export/contract.ts](../../src/export/contract.ts)：纯类型契约（`ExportPoint`、`ExportRange`、`ExportBlockAnchor`、`StaticExportMode`、`StaticExportRequest`、`StaticExportHandle`、`ExportApiV1`、`AdjustableMediaApi`），零运行时导入。
+  - [src/export/sourcePlan.ts](../../src/export/sourcePlan.ts)：`planStaticExport` 与 `hasExportableContent`。始终基于完整源码扫描与解析；整篇默认剥离合法前导 YAML frontmatter，并保护非 frontmatter 起始的 `---` 分隔线不被误判为 frontmatter；选区支持端点规范化与越界钳位，完整包含的 V2/V3 块保留原始几何以消歧重复图片序列，半块选区绝不向外扩张、仅移除相交的已解析起止布局注释并保留换行；对齐选区内顶层 Callout 占位索引、保留 Phase 1 严格 `.blockid` 路由去重与进入选区时的 `leadingContext`（联动 [src/markdown/crossref.ts](../../src/markdown/crossref.ts) 与 [src/view/crossrefView.ts](../../src/view/crossrefView.ts) 的 `leadingContext` 传递）。[src/markdown/print.ts](../../src/markdown/print.ts) 的 `printPlan` 复用 `planStaticExport(..., { stripFrontmatter: false })`。
+  - [src/view/staticExport.ts](../../src/view/staticExport.ts) 与 [src/view/printPagination.ts](../../src/view/printPagination.ts)：`renderStaticExport`、`createExportApi` 与 `isInsideStaticExport`。挂载单个自有 `.vml-static-content` 根节点（`continuous` 模式 `.vml-static-continuous`，`paged` 模式 `.vml-static-paged .vml-print-content`），不触碰调用方兄弟节点；单个可取消统一截止时间（默认 `15000ms`，自 Markdown 渲染起算）覆盖 Markdown、异步任务、图片与 `decode()`、视频及目标窗口字体；在双模式下应用 `applySizing`、Callout 调宽与 `wrapAdjacentPrintLists`（清理句柄在幂等 `dispose()` 中回收），仅 `paged` 模式运行 `finalizePrintPagination` 与 `applyPrintKeepWithNext`；`createExportApi` 跟踪全部存活句柄并在插件 `onunload()` 时统一释放并使后续调用返回 `AbortError`。
+  - [src/view/printView.ts](../../src/view/printView.ts)、[src/view/layoutView.ts](../../src/view/layoutView.ts)、[src/view/readingLists.ts](../../src/view/readingLists.ts)、[styles.css](../../styles.css)：`printView.ts` 重构为薄适配层，保留 Callout 原地快路径、非正文 `h1:not([data-heading])`／可见 `.metadata-container`／`.blockid` 保留、`isInsideStaticExport` 重入守卫以及面向未挂载／零宽 `.print` 宿主的内部入口；`layoutView.ts` 切换为 `staticExport` 与可选 `signal`/`waitForVideoFrames`，静态导出下关闭 `<video controls>` 并硬化 `waitForDiagram` 中断清理；`styles.css` 将 `82vh` 限高与 `break-*` 严格收束到 `.vml-static-paged`，并落盘 `.vml-static-continuous` 与 `.vml-png-*` 冻结样式契约。
+- **内置桌面 PNG 导出与二进制写入（`desktop-png`）**：
+  - [src/desktop/pngTiles.ts](../../src/desktop/pngTiles.ts)：纯函数原生像素分片拼接规划（`MAX_PNG_PART_EDGE = 16384`、`MAX_PNG_PART_PIXELS = 16_000_000`、`DEFAULT_TILE_OVERLAP_CSS_PX = 8`），以单调映射 `P(y) = Math.round(y * scale)` 与半开切片确保任意非整数 DPI 下每行原生像素精确输出一次、零接缝零丢失。
+  - [src/desktop/electronCapture.ts](../../src/desktop/electronCapture.ts) 与 [esbuild.config.mjs](../../esbuild.config.mjs)：仅在 `Platform.isDesktopApp` 下通过 `win.require?.("@electron/remote")` 延迟加载桌面截图能力（`"@electron/remote"` 列入 `external`），按 `webContents.id` 去重弹出窗并按 `getZoomFactor()` 换算内容尺寸，零静态 Electron／Node 导入。
+  - [src/desktop/capturePng.ts](../../src/desktop/capturePng.ts)：渲染 `.vml-png-host` 覆盖层（仅 `setCssProps`，零 `element.style`／`innerHTML`），逐片绘制并采样裁剪区外 `.vml-png-sentinel` 实色哨兵校验（含空帧／解码失败重试、弹出窗自动回退主窗口、首片几何漂移与滚停截断拦截、滚轮／触摸锁、`Escape` 与取消按钮中断及 `finally` 完整清理）。
+  - [src/commands/exportPng.ts](../../src/commands/exportPng.ts)、[src/commands/register.ts](../../src/commands/register.ts)、[main.ts](../../main.ts)、[src/layout/writeBack.ts](../../src/layout/writeBack.ts)、[src/view/messages.ts](../../src/view/messages.ts)：桌面端注册 `export-as-png`（无默认快捷键），首个 `await` 前同步冻结源码快照、选区（阅读视图忽略隐藏编辑器选区）、`cssclasses` 与 RTL 方向，挂接插件卸载 `AbortController` 与并发锁；经 `allocateExportPaths`（1.5.7+ `getAvailablePathForAttachment` 与 1.5.0–1.5.6 回退 + `adapter.exists` 大小写防冲突）与 `writeExportBinary`（自动创建缺失嵌套附件子目录后 `vault.createBinary`）写入附件，多片中断／失败时提示已保存文件清单，零笔记正文改写。
+
+### 8.2 验证结果（Windows 桌面端，Obsidian 1.15.1，测试库 `vml-test-vault`，默认主题）
+
+1. **自动化构建、测试与移动端安全扫描**：
+   - `npm run check && npm run build` 全绿：`tsc -p .` 0 错误、`eslint .` 0 错误（`src/` 与 `main.ts` 0 警告）、`npm test` **709 / 709** 项单元测试通过（含新增 [tests/exportSource.test.ts](../../tests/exportSource.test.ts)、[tests/staticExport.test.ts](../../tests/staticExport.test.ts)、[tests/pngTiles.test.ts](../../tests/pngTiles.test.ts)、[tests/pngCapture.test.ts](../../tests/pngCapture.test.ts)、[tests/exportPngCommand.test.ts](../../tests/exportPngCommand.test.ts) 与扩充后的 [tests/printView.test.ts](../../tests/printView.test.ts)、[tests/releaseNotes.test.ts](../../tests/releaseNotes.test.ts)、[tests/webEmbed.test.ts](../../tests/webEmbed.test.ts)）。
+   - 扫描生产构建产物 `main.js`（`732,633` 字节）：静态 `require()` 目标仅包含 Obsidian 与 5 个 CodeMirror 外部模块，零静态 `electron`、`@electron/remote` 或 `node:*` 导入，仅含 1 处受 `Platform.isDesktopApp` 保护的延迟 `win.require("@electron/remote")`。
+2. **真机暴露并当场闭环修复的 2 项 Chromium `<video>` 缺陷**：
+   - **D1（视频过早跳过等待）**：实测 Chromium 在刚插入 `<video src="...#t=0.001" preload="auto">` 时同步处于 `networkState === 3`（`NETWORK_NO_SOURCE`），原早退判断绕过了等待导致 `handle.ready` 在 `readyState=0/1, seeking=true` 提前结束。修复：移除 `networkState === 3` 早退（保留无源 `<video>` 跳过与 `video.error != null` 终态处理），`waitForVideoFrames: true` 严格等待 `readyState >= 2 && !video.seeking`（监听 `loadeddata`/`canplay`/`seeked`/`error`）。复测冷启动 `149ms`、热缓存 `43ms`，均以 `readyState=4, seeking=false, 896×1280` 完备就绪。
+   - **D2（静态导出带出视频原生黑转圈与控制条）**：实测 `video.controls = true` 会令 Chromium 在 `#t=0.001` seek 后持续绘制居中黑色加载转圈及底部控制条。修复：在 `layoutView.ts` 改为 `video.controls = !options.staticExport` 并仅在交互视图挂载 `isolateMediaControls`。复测 `Luna` PNG 与 PDF 第 3 页均为干净首帧，实时预览与阅读视图仍保持 `controls = true`。
+3. **真机验收矩阵实测数据（`dev:errors` 全程为空）**：
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| `plugin.api.exportV1` 契约 | `version === 1`；未挂载／零宽容器按预期拒绝；800px 挂载宿主 `continuous` `15ms`、`paged` `3ms` 就绪；幂等 `dispose()` 仅移除 `.vml-static-content`，调用方兄弟节点零改动 |
+| 含 `.mp4` 整篇 PNG（`Luna 多图排版测试.md`，阅读视图） | `1155ms`，`1500×5265` RGBA（`2,509,308` B），0 透明行；目视确认多图 `8px` 间距、干净视频首帧（无转圈／控制条）、Callout 调宽、交叉引用 `图 1`–`图 6` 均正常 |
+| 超长多分片 PNG（`wrap-multi.md`，实时预览，1.0× / 1.25× 缩放） | `1.0×` 缩放（`dpr=1.875`）：`1732ms`，2 分片（`1500×10666` + `1500×7080`）；`1.25×` 缩放（`dpr=2.34375`）：`2194ms`，3 分片（`1875×8533` ×2 + `1875×5118`）；哨兵全通过、0 透明行、零横缝零截断 |
+| 弹出窗 PNG（单弹出窗 + 双弹出窗且目标 1.25× 缩放） | 单弹出窗 `Luna`（`724ms`，`1250×4271`）与双弹出窗 `text-test.md`（`456ms`，`popDpr=1.953125`）均精确命中目标窗口并完成导出 |
+| 选区消歧、半块选区、阅读视图忽略隐藏选区与嵌套子目录写入 | 重复图片 `[3, 1]` 选区 + `@fig:second` 耗时 `330ms`（`1500×1361`），仅输出 `[3, 1]`（`594px` vs `198px`）且保留全文编号 `图 2`；半块选区（行内起选／残缺 opener）`388ms`/`422ms`，零扩张零注释泄漏；阅读视图存在 195 字符隐藏编辑器选区时仍导出整篇（`483ms`）；指向不存在嵌套附件子目录自动建目录写入成功（`465ms`） |
+| Phase 1 PDF 与实时预览回归 | 5 份 PDF 全部 `blankPages: []`、多图间距 `6.0pt / 8.0px`；实时预览高度拖动 `Esc` 取消零写入、松手提交 `height: 263` 与一步撤销完全还原；恢复后 116/116 原笔记、`app.json` 与 4 份插件备份文件 SHA-256 100% 一致 |
+
+### 8.3 未复测范围与后续边界
+
+- **未在真实移动端（Android / iOS / iPadOS）真机运行本轮构建**：已通过 `main.js` 静态导入扫描与单元测试验证移动端安全隔离（无静态 Electron／Node 导入、`export-as-png` 仅桌面注册），真机加载留待移动端实测窗口补测。
+- **未在第三方 Better Export PDF / Export Image 实装插件中做端到端二进制联动复测**：已通过单元测试覆盖未挂载 `.print` 宿主、`.blockid` 保留、`isInsideStaticExport` 重入保护与 `plugin.api.exportV1` 契约。
+- **未在 macOS / Linux 桌面环境及第三方主题（如 Maple / Blue Topaz）复测 PNG 截图**：Windows 桌面端默认主题与 1.0×／1.25× 缩放、弹出窗已完整实测。
+- **Phase 3（纸面宽度参考预览）与 Phase 4（Typst / LaTeX Pandoc Filter）尚未实施**。

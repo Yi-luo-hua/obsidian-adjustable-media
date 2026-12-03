@@ -43,7 +43,8 @@ for (const scenario of [
     }
     class Guide { open(): void { guides++; } close(): void {} }
     class Updates { open(): void { updates++; } close(): void {} }
-    const loaded = await mockedModule<{ default: new () => Plugin & { onload(): Promise<void> } }>(new URL("../main.ts", import.meta.url), {
+    let exportDisposed = 0;
+    const loaded = await mockedModule<{ default: new () => Plugin & { api?: { exportV1: { version: number } }; onload(): Promise<void> } }>(new URL("../main.ts", import.meta.url), {
       obsidian: { Plugin },
       "./styles.css": "",
       "./src/commands/register.ts": { registerCommands: () => {} },
@@ -60,6 +61,12 @@ for (const scenario of [
       "./src/view/plainWebEmbeds.ts": { plainWebEmbeds: () => [] },
       "./src/view/readingView.ts": { registerReadingView: () => () => {} },
       "./src/view/modeScroll.ts": { registerModeScroll: () => {} },
+      "./src/view/staticExport.ts": {
+        createExportApi: () => ({
+          api: { exportV1: { version: 1, render: () => ({ ready: Promise.resolve(), dispose() {} }) } },
+          dispose() { exportDisposed += 1; },
+        }),
+      },
       "./src/guide/guideModal.ts": { GuideModal: Guide },
       "./src/guide/state.ts": { GUIDE_REVISION, shouldShowGuide },
       "./src/guide/releaseModal.ts": { ReleaseNotesModal: Updates },
@@ -68,7 +75,12 @@ for (const scenario of [
     });
     const plugin = new loaded.default();
     await plugin.onload();
-    if (scenario.unload) plugin.cleanups.forEach(cleanup => cleanup());
+    assert.equal(plugin.api?.exportV1.version, 1);
+    if (scenario.unload) {
+      plugin.cleanups.forEach(cleanup => cleanup());
+      assert.equal(plugin.api, undefined);
+      assert.equal(exportDisposed, 1);
+    }
     ready();
     await Promise.resolve();
     assert.equal(updates, scenario.updates);
