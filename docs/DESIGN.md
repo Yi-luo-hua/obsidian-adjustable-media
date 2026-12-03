@@ -195,7 +195,7 @@ $$
 | `src/layout/drawn.ts`、`documentSnapshot.ts`、`sourceAssertions.ts`、`blockIdentity.ts` | 来源快照、运行期块与正文边界身份、内容／浮动依赖指纹、只读断言 |
 | `src/layout/viewProjection.ts`、`changeScan.ts`、`convergenceBudget.ts`、`cursorHighlight.ts` | 每窗格状态与带环境签名的尺寸缓存、变更扫描与边框高亮状态 |
 | `src/layout/edits.ts`、`placement.ts`、`plainEmbed.ts`、`calloutImages.ts` | 行级修改规划、整块移动与水平定位、块外嵌入提取、Callout 单图定位与规划 |
-| `src/layout/geometry.ts`、`floatOrder.ts`、`wrapGaps.ts`、`editorTransaction.ts` | 拖拽落点、列宽与吸附计算、共享锚点浮动顺序、环绕占位与替身规划、隔离的编辑器事务 |
+| `src/layout/geometry.ts`、`rowGeometry.ts`、`floatOrder.ts`、`wrapGaps.ts`、`editorTransaction.ts` | 拖拽落点、列宽与吸附计算、三端统一多图行静态比例盒几何、共享锚点浮动顺序、环绕占位与替身规划、隔离的编辑器事务 |
 | `src/layout/writeBack.ts` | 唯一的笔记写入入口（校验原文后走编辑器事务或 `vault.process`） |
 | `src/view/` | 布局共享渲染（`layoutView.ts`、`printView.ts`）、实时预览与交互（`livePreview.ts`、`interactions.ts`、`blockDrag.ts`、`calloutImages.ts`、`plainDrag.ts`、`plainWebEmbeds.ts`、`imageMenu.ts`、`tableMenu.ts`、`mediaViewer.ts`、`captionModal.ts`、`textLayoutModal.ts`）、媒体适配（`media.ts`、`excalidraw.ts`、`webEmbed.ts`、`videoSource.ts`）、文字栏就地编辑（`textEditing.ts`、`columnEditor.ts`、`columnKeys.ts`、`columnWidgets.ts`、`hangingIndent.ts`、`linkSuggest.ts`）、阅读环绕维护（`wrapGuard.ts`、`readingView.ts`、`readingWrap.ts`、`readingLists.ts`、`readingParagraphs.ts`、`readingQuotes.ts`、`modeScroll.ts`）、宿主/窗格/跨窗口适配（`viewEnvironment.ts`、`obsidianInternals.ts`、`windows.ts`）与双语文案（`messages.ts`） |
 | `src/guide/` | 首次引导、更新说明弹窗与离线示例笔记写入 |
@@ -368,7 +368,7 @@ $$
 ### 4.5 离线功能示例、PDF 导出与边界
 
 - **离线功能示例**：`docs/examples/Guide.zh-CN.md`、`Guide.en.md` 与素材由 esbuild 打包进 `main.js`；点击创建后通过 `writeBack.ts` 的 `writeExampleNote` 写入新序号文件夹，不覆盖已有示例。`settings.guideRevision` 仅在新增重要指引修订时递增。历史样例（`ManualColumns`、`Mermaid`）保留在 `docs/examples/`。
-- **PDF 导出与代码块**：`printView.ts` 在 `.print` 导出根节点中读取笔记、为可绘制布局插入占位并保留全文交叉引用编号，再用 `renderLayout` 填入布局（网页嵌入输出为可点击链接）。代码围栏、阅读视图与 PDF 中的 `pre` 均清除浮动；`keepFloatsWithAnchors` 对浮动占位应用 `break-inside: avoid`，避免浮动推到下一页而正文留在原页；打印表格使用 `max-width: 100%` 以适应浮动旁可用宽度。阅读视图中带浮动替身的表格段把横向滚动放在内层容器。
+- **三端统一多图行几何与 PDF 导出**：编辑、阅读、导出三端对多图行（`rows[i].items.length > 1`）共用 `rowGeometry.ts` 的纯 CSS 静态比例盒（`.vml-row--proportioned` + `.vml-media-frame`，归一化 `--vml-grow`、等比 `--vml-frame-ratio`、可选 `--vml-group-max` 与 `--vml-frame-max-height`）：未手动设高时按容器宽度自动等比铺满，手动设高／列宽时在窄处同比例压低高度去纵白、在宽处收紧行组最大宽度去横缝；实时预览的行高、列宽与外框底边／底角手柄均从实际绘制尺寸起拖。`printView.ts` 在 `.print` 导出根节点中：仅含 Callout 图片宽度的笔记直接走原地调宽而不重建正文；含布局块时保留宿主非正文标题（`:scope > h1:not([data-heading])`）、可见 `.metadata-container` 与外部导出器注入的 `span.blockid[id]` 锚点（大小写保留、跨块重叠归入槽位、块外仅替换正文行尾 `^id` 语法），单条异步布局任务失败经 `Promise.allSettled` 隔离、整体异常时回滚临时容器并解锁节点；等待图片加载与 `decode()`（共享超时）、视频元数据及目标打印窗口字体（`doc.fonts.ready`）就绪并写入静态比例盒变量后，分别独立判定当前宽与 `600px` 窄参考宽（`.vml-print-content` 下的代码／表格折行提前生效），按 `classifyPrintBlockAcrossWidths` 取更安全降级（超高或大段代码浮动撤除浮动与 `skip` 回归通栏流、复查上游存活浮动的伴随正文并重算邻块 `skip`，多行媒体继续按行防拆；超长左右图文栏重置外框宽、将整块图注紧跟 `.vml-layout__media` 并保留原媒体栏宽顺流堆叠；多行媒体块行间分页；短构图保整），对存活浮动旁的列表经 `wrapPrintLists`（跨窗口 `getComputedStyle`、按编号位数缩放缩进、支持 RTL 与 `li` 内边距）逐项拆行绕排，最后为前导标题（接任意浮动或非浮动布局块）与相邻浮动绑定 `break-after: avoid-page`。代码围栏、阅读视图与 PDF 中的 `pre` 均清除浮动；打印表格使用 `max-width: 100%` 以适应浮动旁可用宽度。阅读视图中带浮动替身的表格段把横向滚动放在内层容器。
 - **折叠与链接补全边界**：标题折叠时阅读视图跳过 `shown === false` 的浮动锚点并清理替身，展开后恢复；链接目标已有 `|别名` 或 `|尺寸` 后缀时，文字栏不弹出补全列表。
 
 ## 5. 测试

@@ -9,6 +9,7 @@ import { takePlainWebFrame } from "../src/layout/plainEmbed.ts";
 import * as plain from "../src/layout/plainEmbed.ts";
 import * as format from "../src/format/v2.ts";
 import * as models from "../src/layout/model.ts";
+import * as rowGeometry from "../src/layout/rowGeometry.ts";
 import { trackPointer } from "../src/view/pointer.ts";
 import { webSectionPlan } from "../src/markdown/webSections.ts";
 import { planWrap } from "../src/input/insertion.ts";
@@ -269,7 +270,7 @@ test("print renders web links without starting external frames or native provide
   }
   const unexpected = () => { throw new Error('Printing must not load external content'); };
   const module = await mockedModule<{ renderLayout(el: unknown, options: unknown): void }>(new URL('../src/view/layoutView.ts', import.meta.url), {
-    obsidian: { MarkdownRenderer: { render: unexpected } }, '../format/v2.ts': format, '../layout/model.ts': models,
+    obsidian: { MarkdownRenderer: { render: unexpected } }, '../format/v2.ts': format, '../layout/model.ts': models, '../layout/rowGeometry.ts': rowGeometry,
     '../layout/viewProjection.ts': {}, '../markdown/textColumns.ts': {}, './crossrefView.ts': {},
     './media.ts': { resolveMedia: () => null }, './mediaControls.ts': {}, './videoSource.ts': {}, './messages.ts': {}, './excalidraw.ts': {}, './pdfRegion.ts': {},
     './webEmbed.ts': { renderWebFrame: unexpected, renderWebLink: (_el: unknown, embed: format.V2Embed) => links.push(embed.target) },

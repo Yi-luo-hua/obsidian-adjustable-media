@@ -3,6 +3,7 @@ import { Menu, Notice, TFile, setIcon, type App } from "obsidian";
 import { MAX_ROW_HEIGHT, MIN_BLOCK_WIDTH, MIN_ROW_HEIGHT, type TextSide, type V2Block } from "../format/v2.ts";
 import { isEditable, planModelEdit, planMoveOut, planUnwrap, type BlockEdit, type EditFailureReason, type LinesAround } from "../layout/edits.ts";
 import { dropTarget, frameResizeDirection, outerFrameResizeDirection, positionOffset, resizePair, weightsFromWidths, type ItemBox, type RowBox } from "../layout/geometry.ts";
+import { MULTI_ROW_GAP, resizeProportionedPair } from "../layout/rowGeometry.ts";
 import {
   canAddText,
   effectiveWidth,
@@ -543,7 +544,7 @@ function setUpWidthHandle(rowEl: HTMLElement, itemEl: HTMLElement, row: number, 
   });
 }
 
-function setUpHeightHandle(rowEl: HTMLElement, row: number, startHeight: number, context: LayoutContext): void {
+function setUpHeightHandle(rowEl: HTMLElement, row: number, fallbackHeight: number, context: LayoutContext): void {
   const handle = rowEl.createDiv({
     cls: "vml-handle vml-row__height-handle",
     attr: { "aria-label": t("resizeRow"), "aria-orientation": "horizontal", role: "separator" },
@@ -562,28 +563,52 @@ function setUpHeightHandle(rowEl: HTMLElement, row: number, startHeight: number,
     }
     event.preventDefault();
     event.stopPropagation();
-    let height = startHeight;
+    const root = rowEl.closest<HTMLElement>(".vml-layout");
+    const storedHeight = context.model.rows[row]?.height ?? null;
+    const startHeight = clamp(measuredRowMediaHeight(rowEl, fallbackHeight), MIN_ROW_HEIGHT, MAX_ROW_HEIGHT);
+    const narrowCapped = rowEl.hasClass("vml-row--proportioned") && storedHeight !== null && startHeight < storedHeight - 1;
+    let height = storedHeight ?? startHeight;
     const originalHeight = rowEl.style.getPropertyValue("--vml-row-height");
     let moved = false;
     handle.addClass("is-active");
+    const restore = (): void => {
+      if (root) applySizing(root, context.model);
+      else rowEl.setCssProps({ "--vml-row-height": originalHeight });
+      previewWeb(null);
+    };
 
     trackPointer(handle, event, {
       onMove(move) {
-        moved = true;
-        height = Math.min(MAX_ROW_HEIGHT, Math.max(MIN_ROW_HEIGHT, startHeight + move.clientY - event.clientY));
-        rowEl.setCssProps({ "--vml-row-height": `${height}px` });
+        moved ||= movedPast(event, move);
+        if (!moved) {
+          return;
+        }
+        const dy = move.clientY - event.clientY;
+        const target = narrowCapped && storedHeight !== null && dy >= 0
+          ? Math.max(storedHeight, startHeight + dy)
+          : startHeight + dy;
+        height = clamp(target, MIN_ROW_HEIGHT, MAX_ROW_HEIGHT);
+        if (root) applySizing(root, setRowHeight(context.model, row, height));
+        else rowEl.setCssProps({ "--vml-row-height": `${height}px` });
         previewWeb(height);
       },
       onEnd() {
         handle.removeClass("is-active");
-        if (moved) {
-          void commitEdits(context.app, context.sourcePath, [planModelEdit(context.block, setRowHeight(context.model, row, height))], context);
+        if (!moved) {
+          return;
         }
+        const next = setRowHeight(context.model, row, height);
+        if (next.rows[row]?.height === storedHeight) {
+          restore();
+          return;
+        }
+        void commitEdits(context.app, context.sourcePath, [planModelEdit(context.block, next)], context).then((changed) => {
+          if (!changed) restore();
+        });
       },
       onCancel() {
         handle.removeClass("is-active");
-        rowEl.setCssProps({ "--vml-row-height": originalHeight });
-        previewWeb(null);
+        restore();
       },
     });
   });
@@ -601,12 +626,29 @@ function setUpColumnHandle(itemEls: HTMLElement[], itemEl: HTMLElement, index: n
     }
     event.preventDefault();
     event.stopPropagation();
+    const root = itemEl.closest<HTMLElement>(".vml-layout");
+    const rowEl = itemEl.closest<HTMLElement>(".vml-row");
+    const layoutRow = context.model.rows[row];
+    const storedHeight = layoutRow?.height ?? null;
     const startWidths = itemEls.map((el) => el.getBoundingClientRect().width);
+    const ratios = rowEl?.hasClass("vml-row--proportioned") && storedHeight !== null
+      ? readRowRatios(itemEls, layoutRow?.items.some((item) => item.weight !== null) ?? false)
+      : null;
+    const availableWidth = ratios ? measureRowAvailableWidth(rowEl, itemEls.length, startWidths) : Number.POSITIVE_INFINITY;
     const startGrow = itemEls.map((el) => el.style.getPropertyValue("--vml-grow"));
     const startWeighted = itemEls.map((el) => el.hasClass("vml-item--weighted"));
     let widths = startWidths;
     let moved = false;
     handle.addClass("is-active");
+    const restore = (): void => {
+      if (root) applySizing(root, context.model);
+      else {
+        itemEls.forEach((el, i) => {
+          el.setCssProps({ "--vml-grow": startGrow[i] ?? "" });
+          el.toggleClass("vml-item--weighted", startWeighted[i] ?? false);
+        });
+      }
+    };
 
     trackPointer(handle, event, {
       onMove(move) {
@@ -614,25 +656,40 @@ function setUpColumnHandle(itemEls: HTMLElement[], itemEl: HTMLElement, index: n
         if (!moved) {
           return;
         }
-        widths = resizePair(startWidths, index, move.clientX - event.clientX, MIN_COLUMN_WIDTH);
-        itemEls.forEach((el, i) => {
-          el.addClass("vml-item--weighted");
-          el.setCssProps({ "--vml-grow": String(widths[i] ?? 1) });
-        });
+        const delta = move.clientX - event.clientX;
+        widths = ratios && storedHeight !== null
+          ? resizeProportionedPair(startWidths, index, delta, MIN_COLUMN_WIDTH, ratios, storedHeight, availableWidth)
+          : resizePair(startWidths, index, delta, MIN_COLUMN_WIDTH);
+        if (Math.abs((widths[index] ?? 0) - (startWidths[index] ?? 0)) <= 1e-6) {
+          restore();
+          return;
+        }
+        if (root) {
+          applySizing(root, setWeights(context.model, row, weightsFromWidths(widths)));
+        } else {
+          itemEls.forEach((el, i) => {
+            el.addClass("vml-item--weighted");
+            el.setCssProps({ "--vml-grow": String(widths[i] ?? 1) });
+          });
+        }
       },
       onEnd() {
         handle.removeClass("is-active");
         // Without a drag, the row would silently switch from shares by aspect ratio to fixed widths.
-        if (moved) {
-          void commitEdits(context.app, context.sourcePath, [planModelEdit(context.block, setWeights(context.model, row, weightsFromWidths(widths)))], context);
+        if (!moved) {
+          return;
         }
+        if (Math.abs((widths[index] ?? 0) - (startWidths[index] ?? 0)) <= 1e-6) {
+          restore();
+          return;
+        }
+        void commitEdits(context.app, context.sourcePath, [planModelEdit(context.block, setWeights(context.model, row, weightsFromWidths(widths)))], context).then((changed) => {
+          if (!changed) restore();
+        });
       },
       onCancel() {
         handle.removeClass("is-active");
-        itemEls.forEach((el, i) => {
-          el.setCssProps({ "--vml-grow": startGrow[i] ?? "" });
-          el.toggleClass("vml-item--weighted", startWeighted[i] ?? false);
-        });
+        restore();
       },
     });
   });
@@ -706,6 +763,11 @@ function resizeBlock(root: HTMLElement, box: HTMLElement, handle: HTMLElement, e
     const rowWidth = rowEl?.getBoundingClientRect().width ?? 0;
     return row.items.length === 1 && itemEl && rowWidth > 0 ? itemEl.getBoundingClientRect().width / rowWidth : null;
   });
+  const renderedRowHeights = context.model.rows.map((row, index) => {
+    if (row.items.length <= 1) return null;
+    const rowEl = rowEls.find((el) => Number(el.dataset.row) === index);
+    return rowEl?.hasClass("vml-row--proportioned") ? measuredRowMediaHeight(rowEl, rowHeightForResize(row)) : null;
+  });
 
   let next = context.model;
   let moved = false;
@@ -727,12 +789,12 @@ function resizeBlock(root: HTMLElement, box: HTMLElement, handle: HTMLElement, e
           : keepSingleSizes(context.model, setBlockWidth(context.model, (rect.width + dx) / available), available, inset);
       } else if (edge === "bottom") {
         const scale = clamp(rowsHeight > 0 ? (rowsHeight + dy) / rowsHeight : 1, MIN_SCALE, MAX_SCALE);
-        next = scaleRows(context.model, scale, singleWidths);
+        next = scaleRows(context.model, scale, singleWidths, scale, renderedRowHeights);
       } else {
         // The layout's width stays within its limits, so the rows scale by the same factor as it.
         const widest = (outerColumns ? 1 : maxBlockWidth(context.model)) / startWidth;
         const scale = clamp((rect.width + dx) / rect.width, Math.max(MIN_SCALE, MIN_BLOCK_WIDTH / startWidth), Math.min(MAX_SCALE, widest));
-        next = scaleRows((outerColumns ? setFrameWidth : setBlockWidth)(context.model, startWidth * scale), scale, singleWidths, 1);
+        next = scaleRows((outerColumns ? setFrameWidth : setBlockWidth)(context.model, startWidth * scale), scale, singleWidths, 1, renderedRowHeights);
       }
       applySizing(root, next);
     },
@@ -760,9 +822,78 @@ function measureFrame(root: HTMLElement, box: HTMLElement): FrameMetrics {
   // A stand-in's layout sits in a container of its own, as wide as the one its widget would be.
   const container = root.closest<HTMLElement>(".vml-wrap-proxy") ?? root.parentElement;
   const available = box === root ? (container?.getBoundingClientRect().width ?? 0) : contentWidth(root);
-  const rowEl = box.querySelector<HTMLElement>(".vml-row");
-  const inset = rowEl ? box.getBoundingClientRect().width - rowEl.getBoundingClientRect().width : 0;
+  const inset = Math.max(0, box.getBoundingClientRect().width - contentWidth(box));
   return { available, inset };
+}
+
+/** Measures the actually painted media height of a proportioned multi-item row so resizing starts without a jump. */
+function measuredRowMediaHeight(rowEl: HTMLElement, fallback: number): number {
+  if (!rowEl.hasClass("vml-row--proportioned")) {
+    return fallback;
+  }
+  const frames = Array.from(rowEl.querySelectorAll<HTMLElement>(":scope > .vml-item > .vml-media-frame, :scope > .vml-item > .vml-item__media"));
+  const heights = frames.map((el) => el.getBoundingClientRect().height).filter((height) => height > 0);
+  return heights.length > 0 ? Math.max(...heights) : fallback;
+}
+
+function readRowRatios(itemEls: readonly HTMLElement[], hasWeights: boolean): number[] | null {
+  const ratios: number[] = [];
+  for (const itemEl of itemEls) {
+    const ratio = readItemMediaRatio(itemEl, hasWeights);
+    if (ratio === null) {
+      return null;
+    }
+    ratios.push(ratio);
+  }
+  return ratios;
+}
+
+function readItemMediaRatio(itemEl: HTMLElement, hasWeights: boolean): number | null {
+  const media = itemEl.querySelector<HTMLElement>(".vml-item__media");
+  if (media) {
+    const diagramRatio = Number.parseFloat(media.style.getPropertyValue("--vml-diagram-ratio"));
+    if (Number.isFinite(diagramRatio) && diagramRatio > 0) {
+      return diagramRatio;
+    }
+    if (media.tagName === "IMG") {
+      const img = media as HTMLImageElement;
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+        return img.naturalWidth / img.naturalHeight;
+      }
+    } else if (media.tagName === "VIDEO") {
+      const video = media as HTMLVideoElement;
+      if (video.videoWidth > 0 && video.videoHeight > 0) {
+        return video.videoWidth / video.videoHeight;
+      }
+    }
+    const attrW = Number(media.getAttribute("width"));
+    const attrH = Number(media.getAttribute("height"));
+    if (Number.isFinite(attrW) && attrW > 0 && Number.isFinite(attrH) && attrH > 0) {
+      return attrW / attrH;
+    }
+  }
+  if (!hasWeights) {
+    const frame = itemEl.querySelector<HTMLElement>(".vml-media-frame");
+    const frameRatio = frame ? Number.parseFloat(frame.style.getPropertyValue("--vml-frame-ratio")) : Number.NaN;
+    if (Number.isFinite(frameRatio) && frameRatio > 0) {
+      return frameRatio;
+    }
+  }
+  return null;
+}
+
+function measureRowAvailableWidth(rowEl: HTMLElement | null, count: number, startWidths: readonly number[]): number {
+  const parent = rowEl?.parentElement;
+  if (!parent) {
+    return Number.POSITIVE_INFINITY;
+  }
+  const cw = contentWidth(parent);
+  const parentWidth = cw > 0 ? cw : parent.getBoundingClientRect().width;
+  if (!(parentWidth > 0)) {
+    return Number.POSITIVE_INFINITY;
+  }
+  const sum = startWidths.reduce((total, width) => total + width, 0);
+  return Math.max(sum, parentWidth - (count - 1) * MULTI_ROW_GAP);
 }
 
 /** Whether a divider has gone far enough to be a drag rather than a click. */
@@ -998,7 +1129,8 @@ function setUpLayoutMenu(root: HTMLElement, context: LayoutContext): void {
 }
 
 function contentWidth(el: HTMLElement): number {
-  const style = getComputedStyle(el);
+  const view = el.ownerDocument?.defaultView;
+  const style = view?.getComputedStyle ? view.getComputedStyle(el) : getComputedStyle(el);
   return el.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
 }
 

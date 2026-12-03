@@ -2,6 +2,7 @@ import { MarkdownRenderer, type App, type Component } from "obsidian";
 
 import { DEFAULT_COLUMN_GAP, DEFAULT_ROW_HEIGHT, pdfRegion, pdfRegionSize, type CaptionSettings, type TextSide } from "../format/v2.ts";
 import { effectiveFrameWidth, effectiveWidth, frameOffset, hasTextColumns, isTextOnly, rowOffset, webHeight, type LayoutItem, type LayoutModel, type LayoutRow } from "../layout/model.ts";
+import { multiRowGeometry, normalizeFlexGrows } from "../layout/rowGeometry.ts";
 import { markCaptions, numbered, type RefContext } from "./crossrefView.ts";
 import { setBounded } from "../layout/viewProjection.ts";
 import { resolveMedia } from "./media.ts";
@@ -49,6 +50,10 @@ const mediaSizes = new Map<string, MediaSize>();
 const MAX_MEDIA_SIZES = 500;
 const diagramSizes = new Map<string, MediaSize>();
 const diagramMeasurements = new WeakMap<HTMLElement, MediaSize>();
+/** Maps each media element to its canonical cache key (avoiding `#t=0.001` video fragment mismatches). */
+const mediaKeys = new WeakMap<HTMLElement, string>();
+/** Latest model row rendered or previewed on each `.vml-row` element, for async media updates. */
+const rowModels = new WeakMap<HTMLElement, LayoutRow>();
 const pendingLayouts = new WeakSet<HTMLElement>();
 const failedLayouts = new WeakSet<HTMLElement>();
 
@@ -198,6 +203,7 @@ export function applySizing(root: HTMLElement, model: LayoutModel): void {
     if (!row) {
       continue;
     }
+    rowModels.set(rowEl, row);
     rowEl.setCssProps({ "--vml-row-height": `${row.height ?? DEFAULT_ROW_HEIGHT}px` });
     for (const itemEl of Array.from(rowEl.querySelectorAll<HTMLElement>(".vml-item--web"))) {
       const item = row.items[Number(itemEl.dataset.index)];
@@ -207,14 +213,8 @@ export function applySizing(root: HTMLElement, model: LayoutModel): void {
     const item = row.items[0];
     const itemEl = rowEl.querySelector<HTMLElement>(".vml-item");
     if (row.items.length > 1) {
-      for (const el of Array.from(rowEl.querySelectorAll<HTMLElement>(".vml-item"))) {
-        const item = row.items[Number(el.dataset.index)];
-        if (!item) continue;
-        const media = el.querySelector<HTMLElement>(".vml-item__media");
-        const known = media ? diagramMeasurements.get(media) ?? mediaSizes.get(media.getAttribute("src") ?? "") : undefined;
-        el.toggleClass("vml-item--weighted", item.weight !== null);
-        el.setCssProps({ "--vml-grow": item.weight !== null ? String(item.weight) : known ? String(known.width / known.height) : "" });
-      }
+      applyMultiRowSizing(rowEl, row);
+      continue;
     }
     if (row.items.length !== 1 || !item || !itemEl) {
       continue;
@@ -224,6 +224,85 @@ export function applySizing(root: HTMLElement, model: LayoutModel): void {
     itemEl.toggleClass("vml-item--sized", width !== null);
     itemEl.setCssProps({ "--vml-item-width": width ?? "" });
   }
+}
+
+/** Applies unified proportional frame sizing when every item in a multi-item row has a known ratio. */
+function applyMultiRowSizing(rowEl: HTMLElement, row: LayoutRow): void {
+  const itemEls = Array.from(rowEl.querySelectorAll<HTMLElement>(".vml-item"));
+  if (itemEls.length !== row.items.length) {
+    return;
+  }
+  const ratios = itemEls.map((el, index) => readItemRatio(el, row.items[index]));
+  const allKnown = ratios.every((ratio): ratio is number => ratio !== null);
+  const geometry = allKnown ? multiRowGeometry(ratios, row.items.map((item) => item.weight), row.height) : null;
+  if (geometry) {
+    rowEl.toggleClass("vml-row--proportioned", true);
+    rowEl.setCssProps({
+      "--vml-group-max": geometry.groupMaxWidth !== null ? `${geometry.groupMaxWidth}px` : "",
+      "--vml-frame-max-height": geometry.frameMaxHeight !== null ? `${geometry.frameMaxHeight}px` : "",
+    });
+    itemEls.forEach((el, index) => {
+      const item = row.items[index];
+      el.toggleClass("vml-item--weighted", item.weight !== null);
+      el.setCssProps({ "--vml-grow": String(geometry.grows[index]) });
+      el.querySelector<HTMLElement>(".vml-media-frame")?.setCssProps({
+        "--vml-frame-ratio": String(geometry.frameRatios[index]),
+      });
+    });
+    return;
+  }
+
+  rowEl.toggleClass("vml-row--proportioned", false);
+  rowEl.setCssProps({ "--vml-group-max": "", "--vml-frame-max-height": "" });
+  const rawGrows = itemEls.map((_el, index) => {
+    const item = row.items[index];
+    return item.weight !== null ? item.weight : (ratios[index] ?? 1);
+  });
+  const grows = normalizeFlexGrows(rawGrows);
+  itemEls.forEach((el, index) => {
+    const item = row.items[index];
+    el.toggleClass("vml-item--weighted", item.weight !== null);
+    el.setCssProps({ "--vml-grow": String(grows[index]) });
+    el.querySelector<HTMLElement>(".vml-media-frame")?.setCssProps({ "--vml-frame-ratio": "" });
+  });
+}
+
+function syncMultiRow(itemEl: HTMLElement): void {
+  const rowEl = typeof itemEl.closest === "function" ? itemEl.closest<HTMLElement>(".vml-row") : null;
+  const row = rowEl ? rowModels.get(rowEl) : undefined;
+  if (rowEl && row && row.items.length > 1) {
+    applyMultiRowSizing(rowEl, row);
+  }
+}
+
+function readItemRatio(itemEl: HTMLElement, item: LayoutItem): number | null {
+  if (item.embed.kind === "web") {
+    return null;
+  }
+  const media = itemEl.querySelector<HTMLElement>(".vml-item__media");
+  if (!media) {
+    return null;
+  }
+  const measured = diagramMeasurements.get(media);
+  if (measured && measured.width > 0 && measured.height > 0) {
+    return measured.width / measured.height;
+  }
+  const key = mediaKeys.get(media) ?? media.getAttribute("src") ?? "";
+  if (media.tagName === "IMG") {
+    const img = media as HTMLImageElement;
+    if (img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      if (key) setBounded(mediaSizes, key, { width: img.naturalWidth, height: img.naturalHeight }, MAX_MEDIA_SIZES);
+      return img.naturalWidth / img.naturalHeight;
+    }
+  } else if (media.tagName === "VIDEO") {
+    const video = media as HTMLVideoElement;
+    if (video.readyState > 0 && video.videoWidth > 0 && video.videoHeight > 0) {
+      if (key) setBounded(mediaSizes, key, { width: video.videoWidth, height: video.videoHeight }, MAX_MEDIA_SIZES);
+      return video.videoWidth / video.videoHeight;
+    }
+  }
+  const known = key ? mediaSizes.get(key) : undefined;
+  return known && known.width > 0 && known.height > 0 ? known.width / known.height : null;
 }
 
 function renderRow(root: HTMLElement, row: LayoutRow, rowIndex: number, options: LayoutViewOptions): void {
@@ -247,6 +326,7 @@ function renderRow(root: HTMLElement, row: LayoutRow, rowIndex: number, options:
 function renderItem(rowEl: HTMLElement, row: LayoutRow, item: LayoutItem, index: number, options: LayoutViewOptions): void {
   const itemEl = rowEl.createDiv({ cls: "vml-item", attr: { "data-index": String(index) } });
   const single = row.items.length === 1;
+  const mediaHost = single ? itemEl : itemEl.createDiv({ cls: "vml-media-frame" });
   const shareByRatio = !single && item.weight === null;
 
   if (!single && item.weight !== null) {
@@ -257,7 +337,7 @@ function renderItem(rowEl: HTMLElement, row: LayoutRow, item: LayoutItem, index:
   const media = item.embed.kind === "mermaid" ? null : resolveMedia(options.app, item.embed, options.sourcePath);
   if (item.embed.kind === "web") {
     itemEl.addClass("vml-item--web");
-    const web = itemEl.createDiv({ cls: "vml-item__media vml-item__web markdown-rendered" });
+    const web = mediaHost.createDiv({ cls: "vml-item__media vml-item__web markdown-rendered" });
     if (options.print) renderWebLink(web, item.embed);
     else {
       if (item.embed.syntax === "iframe") renderWebFrame(web, item.embed);
@@ -267,12 +347,13 @@ function renderItem(rowEl: HTMLElement, row: LayoutRow, item: LayoutItem, index:
     }
   } else if (item.embed.kind === "excalidraw") {
     itemEl.addClass("vml-item--excalidraw");
-    const drawing = itemEl.createDiv({ cls: "vml-item__media vml-item__excalidraw" });
+    const drawing = mediaHost.createDiv({ cls: "vml-item__media vml-item__excalidraw" });
     const sizeKey = `excalidraw:${options.sourcePath}\n${item.embed.raw}`;
     const applySize = (size: MediaSize): void => {
       diagramMeasurements.set(drawing, size);
       drawing.setCssProps({ "--vml-diagram-ratio": String(size.width / size.height) });
       useSize(itemEl, drawing, size, !single && !itemEl.hasClass("vml-item--weighted"));
+      if (!single) syncMultiRow(itemEl);
     };
     const known = diagramSizes.get(sizeKey);
     if (known) applySize(known);
@@ -285,13 +366,14 @@ function renderItem(rowEl: HTMLElement, row: LayoutRow, item: LayoutItem, index:
     }
   } else if (item.embed.kind === "mermaid") {
     itemEl.addClass("vml-item--mermaid");
-    const diagram = itemEl.createDiv({ cls: "vml-item__media vml-item__diagram vml-item__diagram--pending markdown-rendered" });
+    const diagram = mediaHost.createDiv({ cls: "vml-item__media vml-item__diagram vml-item__diagram--pending markdown-rendered" });
     const sizeKey = `${options.sourcePath}\n${item.embed.raw}`;
     const size = diagramSizes.get(sizeKey);
     const applySize = (size: MediaSize): void => {
       diagramMeasurements.set(diagram, size);
       diagram.setCssProps({ "--vml-diagram-ratio": String(size.width / size.height) });
       useSize(itemEl, diagram, size, !single && !itemEl.hasClass("vml-item--weighted"));
+      if (!single) syncMultiRow(itemEl);
     };
     if (size) applySize(size);
     // Obsidian's diagram processor requires lowercase; normalize only the rendering copy.
@@ -301,14 +383,15 @@ function renderItem(rowEl: HTMLElement, row: LayoutRow, item: LayoutItem, index:
       applySize(size);
     }));
   } else if (!media) {
-    itemEl.createDiv({ cls: "vml-item__missing", text: t("missingMedia", { target: item.embed.target }) });
+    mediaHost.createDiv({ cls: "vml-item__missing", text: t("missingMedia", { target: item.embed.target }) });
   } else if (item.embed.kind === "pdf") {
     itemEl.addClass("vml-item--pdf");
-    const region = itemEl.createDiv({ cls: "vml-item__media vml-item__pdf markdown-rendered" });
+    const region = mediaHost.createDiv({ cls: "vml-item__media vml-item__pdf markdown-rendered" });
     const applySize = (size: MediaSize): void => {
       diagramMeasurements.set(region, size);
       region.setCssProps({ "--vml-diagram-ratio": String(size.width / size.height) });
       useSize(itemEl, region, size, !single && !itemEl.hasClass("vml-item--weighted"));
+      if (!single) syncMultiRow(itemEl);
     };
     // The rectangle gives the size up front, so the layout keeps its shape while PDF++ draws.
     const rect = pdfRegion(item.embed.fragment ?? "");
@@ -328,21 +411,23 @@ function renderItem(rowEl: HTMLElement, row: LayoutRow, item: LayoutItem, index:
     const size: Record<string, string> = known ? { width: String(known.width), height: String(known.height) } : {};
     let el: HTMLImageElement | HTMLVideoElement;
     if (item.embed.kind === "image") {
-      const img = itemEl.createEl("img", {
+      const img = mediaHost.createEl("img", {
         cls: "vml-item__media",
         attr: { alt: item.embed.alt || item.embed.target, draggable: "false", src: media.url, ...size },
       });
-      img.addEventListener("load", () => remember(itemEl, media.url, img.naturalWidth, img.naturalHeight, !single), { once: true });
+      mediaKeys.set(img, media.url);
+      img.addEventListener("load", () => remember(itemEl, img, media.url, img.naturalWidth, img.naturalHeight, !single), { once: true });
       el = img;
     } else {
       itemEl.addClass("vml-item--video");
-      const video = itemEl.createEl("video", {
+      const video = mediaHost.createEl("video", {
         cls: "vml-item__media", attr: { playsinline: "", src: videoPreviewUrl(media.url), ...size },
       });
+      mediaKeys.set(video, media.url);
       video.controls = true;
       isolateMediaControls(video);
       video.preload = "metadata";
-      video.addEventListener("loadedmetadata", () => remember(itemEl, media.url, video.videoWidth, video.videoHeight, !single), { once: true });
+      video.addEventListener("loadedmetadata", () => remember(itemEl, video, media.url, video.videoWidth, video.videoHeight, !single), { once: true });
       el = video;
     }
     if (known) {
@@ -390,11 +475,12 @@ function waitForDiagram(diagram: HTMLElement, component: Component, sized: (size
   });
 }
 
-function remember(itemEl: HTMLElement, url: string, width: number, height: number, multi: boolean): void {
+function remember(itemEl: HTMLElement, media: HTMLElement, url: string, width: number, height: number, multi: boolean): void {
   if (width > 0 && height > 0) {
     setBounded(mediaSizes, url, { width, height }, MAX_MEDIA_SIZES);
-    if (multi && !itemEl.hasClass("vml-item--weighted")) {
-      itemEl.setCssProps({ "--vml-grow": String(width / height) });
+    media.setCssProps({ "--vml-natural-width": `${width}px` });
+    if (multi) {
+      syncMultiRow(itemEl);
     }
   }
 }

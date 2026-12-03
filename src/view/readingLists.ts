@@ -9,14 +9,30 @@ const prepared = new WeakMap<HTMLElement, PreparedList>();
 export function wrapReadingLists(section: HTMLElement, collapse?: (event: MouseEvent, indicator: HTMLElement) => void,
   source?: { lines: readonly string[]; from: number; tabSize: number; host: HTMLElement }): () => void {
   const roots = Array.from(section.querySelectorAll<HTMLElement>(":scope > ul, :scope > ol, :scope > blockquote > ul, :scope > blockquote > ol"));
+  return wrapListRoots(roots, collapse, source);
+}
+
+/** Static export helper: wrap only the specific lists adjacent to active print floats. */
+export function wrapPrintLists(roots: readonly HTMLElement[]): () => void {
+  return wrapListRoots(roots, undefined, undefined, true);
+}
+
+function computedStyle(el: HTMLElement): CSSStyleDeclaration {
+  const view = (el as { win?: Window; ownerDocument?: Document | null }).win ?? el.ownerDocument?.defaultView;
+  return typeof view?.getComputedStyle === "function" ? view.getComputedStyle(el) : getComputedStyle(el);
+}
+
+function wrapListRoots(roots: readonly HTMLElement[], collapse?: (event: MouseEvent, indicator: HTMLElement) => void,
+  source?: { lines: readonly string[]; from: number; tabSize: number; host: HTMLElement }, printMode = false): () => void {
   for (const root of roots) {
+    const section = root.parentElement ?? root;
     const previous = prepared.get(root);
     if (previous) { previous.users++; continue; }
     const rows: HTMLElement[] = [];
     const cleanups: Array<() => void> = [];
     const widths = new Map<string, PrefixMetrics>();
     const measure: { el: HTMLElement | null } = { el: null };
-    const inherited = source ? getComputedStyle(source.host) : null;
+    const inherited = source ? computedStyle(source.host) : null;
     const editorInset = (item: HTMLElement, fallback: number): PrefixMetrics => {
       const relative = Number(item.getAttribute("data-line"));
       const prefix = source && item.hasAttribute("data-line") ? listPrefix(source.lines[source.from + relative] ?? "", source.tabSize) : null;
@@ -51,16 +67,16 @@ export function wrapReadingLists(section: HTMLElement, collapse?: (event: MouseE
       format.appendText("\u00a0");
       const range = section.doc.createRange();
       range.selectNodeContents(line);
-      const rect = range.getBoundingClientRect(), fontSize = parseFloat(getComputedStyle(line).fontSize);
+      const rect = range.getBoundingClientRect(), fontSize = parseFloat(computedStyle(line).fontSize);
       const bullet = format.querySelector<HTMLElement>(".list-bullet")?.getBoundingClientRect();
       const measured = { inset: rect.width / fontSize, bullet: bullet ? (bullet.left + bullet.width / 2 - rect.right) / fontSize : null,
         number: number ? { end: (number.getBoundingClientRect().right - rect.right) / fontSize, suffix: prefix.marker.slice(-1), quoted: !!prefix.quoted } : null };
       widths.set(key, measured); line.remove();
       return measured;
     };
-    const plans: Array<PrefixMetrics & { item: HTMLElement; marker: string; ordinal: number }> = [];
-    const visit = (list: HTMLElement, inset: number): void => {
-      const style = getComputedStyle(list);
+    const plans: Array<PrefixMetrics & { item: HTMLElement; marker: string; ordinal: number; bulletSymbol: string | null }> = [];
+    const visit = (list: HTMLElement, inset: number, depth = 0): void => {
+      const style = computedStyle(list);
       const padding = (parseFloat(style.paddingInlineStart) || 0) / (parseFloat(style.fontSize) || parseFloat(inherited?.fontSize ?? "16"));
       const items = Array.from(list.children).filter((el): el is HTMLElement => el.instanceOf(HTMLElement) && el.tagName === "LI");
       const first = items[0];
@@ -71,27 +87,55 @@ export function wrapReadingLists(section: HTMLElement, collapse?: (event: MouseE
         cleanups.push(() => list.removeClass("vml-rv-list-guided"));
       }
       const reversed = list.hasAttribute("reversed");
-      let ordinal = list.hasAttribute("start") ? Number(list.getAttribute("start")) : reversed ? items.length : 1;
+      const ordinals: number[] = [];
+      let nextOrdinal = list.hasAttribute("start") ? Number(list.getAttribute("start")) : reversed ? items.length : 1;
       for (const item of items) {
-        if (item.hasAttribute("value")) ordinal = Number(item.getAttribute("value"));
-        const own = getComputedStyle(item);
-        const total = inset + padding + (parseFloat(own.marginInlineStart) || 0) / (parseFloat(own.fontSize) || parseFloat(inherited?.fontSize ?? "16"));
-        const marker = own.listStyleType || (list.tagName === "OL" ? "decimal" : list.hasClass("has-list-bullet") ? "none" : "disc");
-        plans.push({ item, ...editorInset(item, total), marker, ordinal });
+        if (item.hasAttribute("value")) nextOrdinal = Number(item.getAttribute("value"));
+        ordinals.push(nextOrdinal);
+        nextOrdinal += reversed ? -1 : 1;
+      }
+      const isOrdered = list.tagName === "OL";
+      const maxDigits = isOrdered
+        ? ordinals.reduce((max, value) => Math.max(max, String(value).length), 1)
+        : 1;
+      const orderedStep = Math.round((1.5 + Math.max(0, maxDigits - 1) * 0.6) * 100) / 100;
+      for (let index = 0; index < items.length; index++) {
+        const item = items[index];
+        const ordinal = ordinals[index];
+        const own = computedStyle(item);
+        const itemFontSize = parseFloat(own.fontSize) || parseFloat(inherited?.fontSize ?? "16");
+        const itemPadding = printMode ? (parseFloat(own.paddingInlineStart) || 0) / itemFontSize : 0;
+        const total = inset + padding + (parseFloat(own.marginInlineStart) || 0) / itemFontSize + itemPadding;
+        let nextInset = total;
+        if (printMode) {
+          const isTask = item.hasClass("task-list-item");
+          const step = !isTask && isOrdered ? orderedStep : 1.5;
+          const printInset = Math.max(total, depth === 0 ? step : inset + step);
+          nextInset = printInset;
+          const number = !isTask && isOrdered
+            ? { end: -0.45, suffix: ".", quoted: Boolean(list.closest("blockquote")) }
+            : null;
+          const bulletSymbol = !isTask && !isOrdered
+            ? (depth === 0 ? "\u2022" : depth === 1 ? "\u25E6" : "\u25AA")
+            : null;
+          plans.push({ item, inset: printInset, bullet: null, number, marker: "none", ordinal, bulletSymbol });
+        } else {
+          const marker = own.listStyleType || (list.tagName === "OL" ? "decimal" : list.hasClass("has-list-bullet") ? "none" : "disc");
+          plans.push({ item, ...editorInset(item, total), marker, ordinal, bulletSymbol: null });
+        }
         for (const child of Array.from(item.children)) {
           if (child.instanceOf(HTMLElement) && child.matches("ul, ol")) {
             item.addClass("vml-rv-list-branch");
             cleanups.push(() => item.removeClass("vml-rv-list-branch"));
-            visit(child, total);
+            visit(child, nextInset, depth + 1);
           }
         }
-        ordinal += reversed ? -1 : 1;
       }
     };
     // Measure native indentation before installing the classes that move it into the rows.
     visit(root, 0);
     measure.el?.remove();
-    for (const { item, inset, bullet, number, marker, ordinal } of plans) {
+    for (const { item, inset, bullet, number, marker, ordinal, bulletSymbol } of plans) {
       let row: HTMLElement | null = null;
       let first = true;
       for (const node of Array.from(item.childNodes)) {
@@ -105,6 +149,9 @@ export function wrapReadingLists(section: HTMLElement, collapse?: (event: MouseE
             row.addClass("vml-rv-list-numbered");
             if (number.quoted) row.addClass("vml-rv-list-numbered--quoted");
             row.setCssProps({ "--vml-list-number-end": `${number.end}em`, "--vml-list-number-suffix": JSON.stringify(number.suffix) });
+          } else if (first && bulletSymbol) {
+            row.addClass("vml-rv-list-bulleted");
+            row.setCssProps({ "--vml-list-bullet": JSON.stringify(bulletSymbol) });
           }
           item.insertBefore(row, node);
           rows.push(row);

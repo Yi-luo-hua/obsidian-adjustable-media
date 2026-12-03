@@ -625,9 +625,51 @@
 }
 
 .vml-item {
-  flex: var(--vml-grow, 1) 1 0;
+  flex: var(--vml-grow, 1) 1 0px;
   min-width: 0;
+  min-inline-size: 0;
   position: relative;
+}
+
+.vml-media-frame {
+  border: 0;
+  box-sizing: border-box;
+  padding: 0;
+  width: 100%;
+}
+
+/* Unified proportional multi-item rows: fill width when uncapped, shrink in narrow panes, tighten group in wide panes. */
+.vml-row--proportioned {
+  inline-size: 100%;
+  max-inline-size: var(--vml-group-max, none);
+}
+
+.vml-row--proportioned > .vml-item {
+  flex: var(--vml-grow, 1) 1 0px;
+  min-inline-size: 0;
+}
+
+.vml-row--proportioned .vml-media-frame {
+  aspect-ratio: var(--vml-frame-ratio);
+  inline-size: 100%;
+  max-block-size: var(--vml-frame-max-height, none);
+  position: relative;
+}
+
+.vml-row--proportioned .vml-media-frame > .vml-item__media {
+  aspect-ratio: auto;
+  block-size: 100%;
+  border: 0;
+  display: block;
+  height: 100%;
+  inline-size: 100%;
+  inset: 0;
+  margin: 0;
+  max-height: none;
+  object-fit: contain;
+  padding: 0;
+  position: absolute;
+  width: 100%;
 }
 
 .vml-row--single .vml-item {
@@ -641,12 +683,23 @@
 
 .vml-item__media {
   background: var(--background-secondary);
+  border: 0;
   border-radius: var(--radius-s);
   display: block;
   height: var(--vml-row-height);
+  margin: 0;
+  max-height: none;
   /* Default and manual column widths use the same fit, so the first drag never changes image scale abruptly. */
   object-fit: contain;
+  padding: 0;
   width: 100%;
+}
+
+.vml-item__media.vml-item__pdf--unavailable,
+.vml-row--proportioned .vml-media-frame > .vml-item__pdf--unavailable {
+  box-sizing: border-box;
+  display: flex;
+  padding: 8px;
 }
 
 .vml-row--single .vml-item__media {
@@ -1442,6 +1495,10 @@ body.vml-is-dragging * {
   font-weight: normal;
 }
 
+.vml-rv-list-numbered:dir(rtl)::before {
+  transform: translateX(100%);
+}
+
 .vml-rv-list-numbered--quoted::before {
   color: inherit;
 }
@@ -1542,62 +1599,155 @@ body.vml-is-dragging * {
   display: block;
 }
 
-.vml-print-content :is(ul, ol, blockquote, .callout, .math-block):not(.vml-layout *) {
+.vml-print-content :is(ul, ol):not(.vml-rv-list, .vml-rv-list *, .vml-layout *),
+.vml-print-content :is(blockquote, .callout, .math-block):not(.vml-layout *) {
   display: flow-root;
+}
+
+.vml-print-content .vml-rv-list,
+.vml-print-content .vml-rv-list :is(ul, ol) {
+  display: block;
+  padding-inline-start: 0;
+}
+
+.vml-print-content .vml-rv-list li {
+  display: block;
+  margin-inline-start: 0;
+  padding-inline-start: 0;
+}
+
+.vml-rv-list-bulleted {
+  list-style-type: none;
+}
+
+.vml-print-content .vml-rv-list-bulleted > .list-bullet,
+.markdown-rendered .vml-print-content .vml-rv-list-bulleted > .list-bullet {
+  display: none;
+}
+
+.vml-rv-list-bulleted::before {
+  color: var(--list-marker-color);
+  content: var(--vml-list-bullet, "\2022");
+  inset-inline-start: calc(var(--vml-list-inset) - 0.85em);
+  position: absolute;
+  top: 0;
+}
+
+.vml-print-content .vml-rv-list-row > .list-collapse-indicator {
+  display: none;
 }
 
 .vml-print-content {
   display: flow-root;
 }
 
+/* Temporary reference width used only during print classification when the hidden window is wide. */
+.vml-print-content.vml-print-measure-narrow {
+  box-sizing: border-box;
+  width: 600px;
+}
+
+.vml-print-stacked {
+  display: block;
+}
+
+.vml-print-stacked > .vml-layout__media {
+  margin: 0.75em 0;
+  max-width: 100%;
+  width: var(--vml-media-width, 40%);
+}
+
+/* Keep narrow side-column code blocks and embeds wrapped during both pre-print measurement and output. */
+.vml-print-content .vml-layout pre,
+.vml-print-content .vml-layout pre code {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/*
+ * Screen tables can scroll horizontally; on paper every column must fit. Cells break anywhere, so a
+ * table shrinks to the room it has, beside a float too, as in reading view: at full width it would
+ * drop below the float. Kept outside @media print so pre-pagination measurement sees wrapped heights.
+ */
+.vml-print-content table {
+  max-width: 100%;
+}
+
+.vml-print-content :is(th, td) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.vml-print-content table:has(tr > :nth-child(9)) {
+  font-size: 0.75em;
+}
+
+.vml-print-content table:has(tr > :nth-child(9)) :is(th, td) {
+  font-size: inherit;
+  padding: 0.2em;
+}
+
+.vml-print-content table:has(tr > :nth-child(9)) :is(th, td):first-child {
+  overflow-wrap: normal;
+}
+
 @media print {
   .vml-layout {
-    break-inside: avoid;
+    border: 0;
+    padding: 0;
   }
 
-  /* Long text layouts must continue on the next page instead of reserving a whole page. */
-  .vml-layout--text-only:not(.vml-layout--wrap) {
+  .vml-print-keep-together,
+  .vml-layout--wrap {
+    break-inside: avoid-page;
+  }
+
+  /* Multi-row media layouts, stacked columns and flowed blocks break cleanly across pages. */
+  .vml-print-breakable,
+  .vml-print-stacked,
+  .vml-print-flow {
     break-inside: auto;
   }
 
+  .vml-print-breakable .vml-row,
+  .vml-print-stacked .vml-row,
+  .vml-print-flow .vml-row {
+    break-inside: avoid-page;
+  }
+
+  .vml-layout__caption {
+    break-before: avoid-page;
+    break-inside: avoid-page;
+  }
+
+  .vml-print-flow {
+    clear: both;
+    float: none;
+  }
+
+  .vml-item__media {
+    background: transparent;
+  }
+
+  /* Soft single-page height cap prevents uncapped tall images from clipping across page boundaries. */
+  .vml-row--proportioned .vml-media-frame {
+    max-block-size: min(var(--vml-frame-max-height, 82vh), 82vh);
+  }
+
+  .vml-row--single .vml-item__media {
+    max-height: 82vh;
+  }
+
   /*
-   * A float that does not fit on the page moves to the next one with the text it is anchored to
-   * (keepFloatsWithAnchors): alone, it would leave that text behind at full width.
+   * A short/medium float that does not fit on the page moves cleanly instead of leaving half a box behind.
    */
   .vml-print-float {
-    break-inside: avoid;
+    break-inside: avoid-page;
   }
 
   .vml-print-keep-with-next {
-    break-after: avoid;
-  }
-
-  /*
-   * Screen tables can scroll horizontally; on paper every column must fit. Cells break anywhere, so a
-   * table shrinks to the room it has, beside a float too, as in reading view: at full width it would
-   * drop below the float.
-   */
-  .vml-print-content table {
-    max-width: 100%;
-  }
-
-  .vml-print-content :is(th, td) {
-    min-width: 0;
-    overflow-wrap: anywhere;
-    white-space: normal;
-  }
-
-  .vml-print-content table:has(tr > :nth-child(9)) {
-    font-size: 0.75em;
-  }
-
-  .vml-print-content table:has(tr > :nth-child(9)) :is(th, td) {
-    font-size: inherit;
-    padding: 0.2em;
-  }
-
-  .vml-print-content table:has(tr > :nth-child(9)) :is(th, td):first-child {
-    overflow-wrap: normal;
+    break-after: avoid-page;
   }
 }
 
