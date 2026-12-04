@@ -1009,6 +1009,9 @@ class MockDomNode {
     if (trimmed.startsWith(".")) {
       return this.classes.has(trimmed.slice(1));
     }
+    if (trimmed === "[contenteditable]") {
+      return this.attrs.has("contenteditable");
+    }
     if (trimmed === "[contenteditable]:not([contenteditable='false'])") {
       return this.attrs.has("contenteditable") && this.attrs.get("contenteditable") !== "false";
     }
@@ -1334,11 +1337,24 @@ test("interactions menu exposes vml-copy before vml-move/file-menu, and Ctrl/Cmd
   }
   assert.equal(copiedEmbeds.length, 4);
 
-  // Non-editable [contenteditable="false"] target still allows embed copy
+  // Non-editable [contenteditable="false"] target still allows embed copy,
+  // even when mounted inside a Live Preview .cm-content[contenteditable="true"] ancestor.
+  const cmContent = doc.body.createDiv({ cls: "cm-content", attr: { contenteditable: "true" } });
+  const lpWidget = cmContent.createDiv({ cls: "vml-live-preview", attr: { contenteditable: "false" } });
+  root.parentElement = lpWidget;
+  const livePreviewRes = imgItemEl.dispatch("keydown", { key: "c", ctrlKey: true, target: imgItemEl });
+  assert.equal(livePreviewRes.prevented, true);
+  assert.equal(copiedEmbeds.length, 5);
+
   const nonEditableDiv = imgItemEl.createDiv({ attr: { contenteditable: "false" } });
   const nonEditableRes = imgItemEl.dispatch("keydown", { key: "c", ctrlKey: true, target: nonEditableDiv });
   assert.equal(nonEditableRes.prevented, true);
-  assert.equal(copiedEmbeds.length, 5);
+  assert.equal(copiedEmbeds.length, 6);
+
+  // Editable descendant inside the non-editable Live Preview widget still blocks embed copy
+  const ceInLp = ceDiv.createDiv();
+  assert.equal(imgItemEl.dispatch("keydown", { key: "c", ctrlKey: true, target: ceInLp }).prevented, false);
+  assert.equal(copiedEmbeds.length, 6);
 
   // 6. Double-click passes resolved file to MediaViewer
   imgItemEl.dispatch("dblclick", { target: imgEl });

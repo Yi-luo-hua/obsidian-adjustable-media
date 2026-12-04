@@ -366,10 +366,7 @@ function setUpItem(root: HTMLElement, itemEl: HTMLElement, position: ItemPositio
         return;
       }
       const target = eventElement(event);
-      if (
-        target?.closest("input, textarea, select, iframe, .vml-text-editor, [contenteditable]:not([contenteditable='false'])")
-        || (target as HTMLElement | null)?.isContentEditable === true
-      ) {
+      if (isEditableTarget(target)) {
         return;
       }
       if (itemEl.ownerDocument?.getSelection?.()?.isCollapsed === false) {
@@ -1285,6 +1282,24 @@ function setUpLayoutMenu(root: HTMLElement, context: LayoutContext): void {
     }
     menu.showAtMouseEvent(event);
   });
+}
+
+function isEditableTarget(target: Element | null): boolean {
+  if (!target) {
+    return false;
+  }
+  if (target.closest("input, textarea, select, iframe, .vml-text-editor")) {
+    return true;
+  }
+  if ((target as HTMLElement).isContentEditable === true) {
+    return true;
+  }
+  const nearestEditable = target.closest("[contenteditable]");
+  if (!nearestEditable) {
+    return false;
+  }
+  const value = nearestEditable.getAttribute("contenteditable")?.toLowerCase();
+  return value !== "false" && value !== "inherit";
 }
 
 function contentWidth(el: HTMLElement): number {
