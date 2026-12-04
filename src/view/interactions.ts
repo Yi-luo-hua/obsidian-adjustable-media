@@ -1,7 +1,7 @@
 import { Menu, Notice, TFile, setIcon, type App } from "obsidian";
 
 import { MAX_ROW_HEIGHT, MIN_BLOCK_WIDTH, MIN_ROW_HEIGHT, type TextSide, type V2Block } from "../format/v2.ts";
-import { isEditable, planAddMediaToTextBlock, planModelEdit, planMoveOut, planSwapTextSides, planUnwrap, type BlockEdit, type EditFailureReason, type LinesAround } from "../layout/edits.ts";
+import { isEditable, planAddMediaToTextBlock, planDetachTextColumn, planModelEdit, planMoveOut, planSwapTextSides, planUnwrap, type BlockEdit, type EditFailureReason, type LinesAround } from "../layout/edits.ts";
 import { dropTarget, frameResizeDirection, outerFrameResizeDirection, positionOffset, resizePair, swapTextTarget, textBlockDropSide, weightsFromWidths, type ItemBox, type RowBox, type TextColumnBox } from "../layout/geometry.ts";
 import { MULTI_ROW_GAP, resizeProportionedPair } from "../layout/rowGeometry.ts";
 import {
@@ -1086,6 +1086,7 @@ function showItemMenu(
   if (hasTextColumns(context.model)) {
     addTextLayoutItem(menu, context);
     addSwapTextSidesItem(menu, context);
+    addDetachTextItems(menu, context);
     const aligns = [["top", "textTop", "align-vertical-justify-start"], ["center", "textCenter", "align-vertical-justify-center"], ["bottom", "textBottom", "align-vertical-justify-end"]] as const;
     for (const [valign, label, icon] of aligns) {
       menu.addItem((entry) => entry
@@ -1268,17 +1269,56 @@ function addSwapTextSidesItem(menu: Menu, context: LayoutContext): void {
   }));
 }
 
+function addDetachTextItems(menu: Menu, context: LayoutContext, side?: TextSide | null): void {
+  const hasLeft = context.block.leftText !== null;
+  const hasRight = context.block.rightText !== null;
+  const add = (targetSide: TextSide, label: MessageKey): void => {
+    const icon = targetSide === "left" ? "panel-left-close" : "panel-right-close";
+    menu.addItem((entry) => entry.setTitle(t(label)).setIcon(icon).setSection("vml-text").onClick(() => {
+      const edits = planDetachTextColumn(context.block, targetSide, targetSide === "left" ? "before" : "after");
+      if (edits) {
+        void commitEdits(context.app, context.sourcePath, edits, context);
+      }
+    }));
+  };
+
+  if (side === "left" && hasLeft) {
+    add("left", "detachText");
+    return;
+  }
+  if (side === "right" && hasRight) {
+    add("right", "detachText");
+    return;
+  }
+  if (hasLeft && hasRight) {
+    add("left", "detachTextLeft");
+    add("right", "detachTextRight");
+  } else if (hasLeft) {
+    add("left", "detachText");
+  } else if (hasRight) {
+    add("right", "detachText");
+  }
+}
+
 function setUpLayoutMenu(root: HTMLElement, context: LayoutContext): void {
   root.addEventListener("contextmenu", event => {
-    if (event.defaultPrevented || eventElement(event)?.closest(".vml-text-editor")) return;
+    const target = eventElement(event);
+    if (event.defaultPrevented || target?.closest(".vml-text-editor")) return;
     event.preventDefault();
     event.stopPropagation();
     const menu = new Menu();
     addSourceItem(menu, context);
     if (context.model.rows.length > 0 && isEditable(context.block)) addBlockCaptionItem(menu, context);
     if (hasTextColumns(context.model) && isEditable(context.block)) {
+      const textEl = target?.closest<HTMLElement>(".vml-layout__text");
+      const clickedSide: TextSide | null = textEl?.dataset.side === "left"
+        ? "left"
+        : textEl?.dataset.side === "right"
+          ? "right"
+          : null;
       addTextLayoutItem(menu, context);
       addSwapTextSidesItem(menu, context);
+      addDetachTextItems(menu, context, clickedSide);
     }
     menu.showAtMouseEvent(event);
   });

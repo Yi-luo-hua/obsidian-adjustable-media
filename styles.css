@@ -267,6 +267,7 @@
   margin: 8px 0;
   min-width: 0;
   overflow-wrap: break-word;
+  position: relative;
   white-space: normal;
 }
 
@@ -933,7 +934,8 @@
   .is-mobile .vml-native-web-grip,
   .is-mobile .vml-layout--interactive .vml-item--web .vml-item__grip,
   .is-mobile .vml-plain-media__grip,
-  .is-mobile .vml-layout--interactive .vml-item--mermaid .vml-item__grip {
+  .is-mobile .vml-layout--interactive .vml-item--mermaid .vml-item__grip,
+  .is-mobile .vml-layout--interactive .vml-text__grip {
     display: flex;
     height: 44px;
     opacity: 1;
@@ -1268,6 +1270,8 @@ body.vml-is-dragging * {
 
 .vml-layout--interactive .vml-row:hover .vml-handle,
 .vml-layout--interactive .vml-item:focus-within .vml-handle,
+.vml-layout--interactive .vml-layout__text:hover > .vml-text__grip,
+.vml-layout--interactive .vml-layout__text:focus-within > .vml-text__grip,
 .vml-live-preview .vml-layout--interactive:hover > .vml-frame__handle,
 .vml-live-preview .vml-layout--interactive:hover > .vml-layout__media > .vml-frame__handle,
 .vml-live-preview .vml-layout--interactive:hover > .vml-frame__move,
@@ -1341,6 +1345,46 @@ body.vml-is-dragging * {
   left: 4px;
   top: 4px;
   width: 24px;
+}
+
+.vml-text__grip {
+  align-items: center;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  box-shadow: var(--shadow-s);
+  color: var(--text-muted);
+  cursor: grab;
+  display: flex;
+  height: 24px;
+  justify-content: center;
+  right: 2px;
+  top: 2px;
+  width: 24px;
+  z-index: 3;
+}
+
+.vml-text__grip:hover,
+.vml-text__grip:focus-visible,
+.vml-text__grip.is-active {
+  border-color: var(--interactive-accent);
+  color: var(--text-normal);
+  opacity: 1;
+}
+
+.vml-text__grip svg {
+  height: 14px;
+  width: 14px;
+}
+
+.vml-layout__text--dragging {
+  opacity: 0.45;
+}
+
+.vml-layout--interactive .vml-layout__text--editing .vml-text__grip,
+.vml-layout__text--editing .vml-text__grip,
+.vml-static-content .vml-text__grip {
+  display: none;
 }
 
 /*
@@ -2423,7 +2467,8 @@ body.vml-is-dragging * {
   display: none;
 }
 @media print {
-  .vml-callout-image__resize { display: none; }
+  .vml-callout-image__resize,
+  .vml-text__grip { display: none; }
 }
 
 /* Desktop PNG capture overlay (static continuous export) */

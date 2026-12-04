@@ -1,8 +1,10 @@
 import { findV2Blocks, isDrawable, MAX_WRAP_SKIP, serializeOpener, type V2Block, type WrapSide } from "../format/v2.ts";
-import { scanMarkdownLines, type LineContext } from "../markdown/lineContext.ts";
 import { isEditable, planModelEdit, type BlockEdit } from "./edits.ts";
 import { adjacentOppositeFloat, visualWrapSkip } from "./floatOrder.ts";
+import { blockGaps, moveGaps, planGapInsertion } from "./gaps.ts";
 import { metaFromModel, modelFromBlock, setSkip, setWrap, type LayoutModel } from "./model.ts";
+
+export { blockGaps, moveGaps };
 
 /**
  * Moving a whole layout block to another place in its note (docs/DESIGN.md, section 3), together
@@ -29,86 +31,6 @@ export function blockForMove(lines: readonly string[], expected: V2Block, line: 
     && block.lines.every((text, index) => text === expected.lines[index]));
   return matches.find((block) => block.openLine === line)
     ?? (matches.length === 1 ? matches[0] : matches.length === 0 ? "not-found" : "ambiguous");
-}
-
-const LIST_ITEM = /^(?:[-*+]|\d{1,9}[.)])[ \t]/;
-const HEADING = /^#{1,6}(?:[ \t]|$)/;
-const CLOSE_LINE = /^<!-- \/vml -->[ \t]*$/;
-
-/**
- * The lines a block may be moved in front of: the first line of each top-level Markdown block (after
- * a blank line, a heading or another layout block), plus the end of the note. Code, math, comments,
- * frontmatter, indented lines and the inside of lists and of layout blocks are never split.
- */
-export function blockGaps(lines: readonly string[], contexts: readonly LineContext[] = scanMarkdownLines(lines, true),
-  blocks: readonly V2Block[] = findV2Blocks(lines, contexts)): number[] {
-  const inside = insideBlocks(blocks);
-  const gaps: number[] = [];
-  for (let line = 0; line < lines.length; line += 1) {
-    if (startsBlock(lines, contexts, inside, line)) {
-      gaps.push(line);
-    }
-  }
-  // EOF is not outside an unterminated fence, equation, frontmatter or comment.
-  if (endIsText(lines, contexts)) {
-    gaps.push(lines.length);
-  }
-  return gaps;
-}
-
-/**
- * The lines a block may be moved in front of by dragging: those of blockGaps, and the blank lines
- * of a run of them between two top-level blocks but its first. A layout dropped beside such a run
- * goes there, right where it shows, instead of staying far above with as many lines of skip:
- * then its anchor is drawn whenever it is (wrapGuard.ts needs no stand-in). One blank line between
- * blocks adds nothing: the block in front of the next one shows as high.
- */
-export function moveGaps(lines: readonly string[], contexts: readonly LineContext[] = scanMarkdownLines(lines, true),
-  blocks: readonly V2Block[] = findV2Blocks(lines, contexts)): number[] {
-  const gaps = blockGaps(lines, contexts, blocks);
-  const inside = insideBlocks(blocks);
-  const blank = (line: number): boolean => stripCarriageReturn(lines[line] ?? "").trim() === ""
-    && contexts[line] === "text" && !inside.has(line);
-  const extra: number[] = [];
-  for (let line = 1; line < lines.length; line += 1) {
-    if (!blank(line) || !blank(line - 1)) {
-      continue;
-    }
-    let next = line + 1;
-    while (next < lines.length && blank(next)) {
-      next += 1;
-    }
-    if (next === lines.length ? endIsText(lines, contexts) : startsBlock(lines, contexts, inside, next)) {
-      extra.push(line);
-    }
-  }
-  return [...gaps, ...extra].sort((a, b) => a - b);
-}
-
-function insideBlocks(blocks: readonly V2Block[]): Set<number> {
-  const inside = new Set<number>();
-  for (const block of blocks) {
-    for (let line = block.openLine + 1; line <= block.closeLine; line += 1) {
-      inside.add(line);
-    }
-  }
-  return inside;
-}
-
-/** Whether `line` starts a top-level Markdown block, which a moved block may go in front of. */
-function startsBlock(lines: readonly string[], contexts: readonly LineContext[], inside: ReadonlySet<number>, line: number): boolean {
-  const text = stripCarriageReturn(lines[line] ?? "");
-  if (text.trim() === "" || contexts[line] !== "text" || /^[ \t]/.test(text) || inside.has(line)) {
-    return false;
-  }
-  if (line > 0 && !followsBlockEnd(lines, contexts, line)) {
-    return false;
-  }
-  return !(LIST_ITEM.test(text) && continuesList(lines, line));
-}
-
-function endIsText(lines: readonly string[], contexts: readonly LineContext[]): boolean {
-  return (contexts[lines.length] ?? scanMarkdownLines(lines, true).at(-1)) === "text";
 }
 
 /**
@@ -263,59 +185,13 @@ export function planPlacement(lines: readonly string[], block: V2Block, placemen
   const removal: BlockEdit = { anchorLine: block.openLine, anchorLines: block.lines, start: 0, end: block.lines.length - 1, replacement: [] };
   // The neighbor crossed upward keeps its height by carrying its pinned opening line as the target.
   const target = before && beforeModel && ordered.line === before.openLine ? openerFor(before, beforeModel) : undefined;
-  return [removal, insertion(lines, ordered.line, moved, model.wrap !== null, target), ...(afterEdit ? [afterEdit] : [])];
+  return [removal, planGapInsertion(lines, ordered.line, moved, model.wrap !== null, target), ...(afterEdit ? [afterEdit] : [])];
 }
 
 /** The opening comment `block` gets once its settings read as `model`; unchanged settings keep it verbatim. */
 function openerFor(block: V2Block, model: LayoutModel): string {
   const meta = metaFromModel(model);
   return JSON.stringify(meta) === JSON.stringify(metaFromModel(modelFromBlock(block))) ? block.lines[0] ?? "" : serializeOpener(meta);
-}
-
-function insertion(lines: readonly string[], line: number, moved: readonly string[], glued: boolean, overrideTarget?: string): BlockEdit {
-  const last = lines.length - 1;
-  if (line > last) {
-    const end = stripCarriageReturn(lines[last] ?? "");
-    // The note ends with a line break: the block goes before it, and the line break stays last.
-    if (end.trim() === "" && last > 0) {
-      const before = stripCarriageReturn(lines[last - 1] ?? "");
-      const head = before.trim() === "" ? [] : [""];
-      return { anchorLine: last - 1, anchorLines: [before, end], start: 1, end: 1, replacement: [...head, ...moved, ""] };
-    }
-    return { anchorLine: last, anchorLines: [end], start: 0, end: 0, replacement: [end, ...(end.trim() === "" ? [] : [""]), ...moved] };
-  }
-
-  // The anchor validates the target line exactly as written; only the replacement carries an override.
-  const written = stripCarriageReturn(lines[line] ?? "");
-  const target = overrideTarget ?? written;
-  const tail = glued ? [target] : ["", target];
-  if (line === 0) {
-    return { anchorLine: 0, anchorLines: [written], start: 0, end: 0, replacement: [...moved, ...tail] };
-  }
-  // Anchored to the line above as well: a single line of text is often not unique.
-  const previous = stripCarriageReturn(lines[line - 1] ?? "");
-  const head = previous.trim() === "" ? [] : [""];
-  return { anchorLine: line - 1, anchorLines: [previous, written], textOffset: 1, start: 1, end: 1, replacement: [...head, ...moved, ...tail] };
-}
-
-function followsBlockEnd(lines: readonly string[], contexts: readonly LineContext[], line: number): boolean {
-  // Frontmatter, a code fence, math or a comment just ended.
-  if (contexts[line - 1] !== "text") {
-    return true;
-  }
-  const previous = stripCarriageReturn(lines[line - 1] ?? "");
-  return previous.trim() === "" || HEADING.test(previous) || CLOSE_LINE.test(previous);
-}
-
-/** A list item after blank lines still belongs to the list above it, if there is one. */
-function continuesList(lines: readonly string[], line: number): boolean {
-  for (let previous = line - 1; previous >= 0; previous -= 1) {
-    const text = stripCarriageReturn(lines[previous] ?? "");
-    if (text.trim() !== "") {
-      return LIST_ITEM.test(text) || /^[ \t]/.test(text);
-    }
-  }
-  return false;
 }
 
 function stripCarriageReturn(line: string): string {

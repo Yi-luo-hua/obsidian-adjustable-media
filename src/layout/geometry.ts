@@ -56,6 +56,43 @@ export function swapTextTarget(x: number, y: number, columns: readonly TextColum
   return columns.find((col) => contains(col.rect, x, y))?.side ?? null;
 }
 
+/**
+ * Evaluates a text-column grip drag at `(x, y)` against its own block. Inside `rootRect`, hovering
+ * the media column or opposite side returns the swap highlight rect; staying over the dragged text
+ * column itself stays a no-op (`insideRoot: true, swapRect: null`); leaving `rootRect` switches to
+ * detaching into paragraph gaps (`insideRoot: false`).
+ */
+export function textColumnSwapTarget(
+  x: number,
+  y: number,
+  side: TextSide,
+  rootRect: Rect,
+  mediaRect: Rect | null,
+): { insideRoot: boolean; swapRect: Rect | null } {
+  if (!contains(rootRect, x, y)) {
+    return { insideRoot: false, swapRect: null };
+  }
+  const mid = (rootRect.left + rootRect.right) / 2;
+  if (side === "left") {
+    const split = mediaRect ? mediaRect.left : mid;
+    if (x >= split) {
+      return {
+        insideRoot: true,
+        swapRect: { left: split, right: rootRect.right, top: rootRect.top, bottom: rootRect.bottom },
+      };
+    }
+  } else {
+    const split = mediaRect ? mediaRect.right : mid;
+    if (x <= split) {
+      return {
+        insideRoot: true,
+        swapRect: { left: rootRect.left, right: split, top: rootRect.top, bottom: rootRect.bottom },
+      };
+    }
+  }
+  return { insideRoot: true, swapRect: null };
+}
+
 /** Left or right half of `rect` when `(x, y)` lies inside it, or null outside. */
 export function textBlockDropSide(x: number, y: number, rect: Rect): TextSide | null {
   if (!contains(rect, x, y)) {

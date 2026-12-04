@@ -1,10 +1,10 @@
 import { Notice, setIcon } from "obsidian";
 import { EditorView } from "@codemirror/view";
 
-import { findV2Blocks, MAX_WRAP_SKIP, type V2Block } from "../format/v2.ts";
-import { blockIdentity } from "../layout/blockIdentity.ts";
-import { isEditable, planMergeTextAndMedia, planModelEdit } from "../layout/edits.ts";
-import { blockMergeDrop, positionOffset, wrapZone, wrappedDrop, type BlockMergePlan } from "../layout/geometry.ts";
+import { findV2Blocks, MAX_WRAP_SKIP, type TextSide, type V2Block } from "../format/v2.ts";
+import { blockIdentity, identifyBlock } from "../layout/blockIdentity.ts";
+import { isEditable, planDetachTextColumn, planMergeTextAndMedia, planModelEdit, planSwapTextSides } from "../layout/edits.ts";
+import { blockMergeDrop, positionOffset, textColumnSwapTarget, wrapZone, wrappedDrop, type BlockMergePlan } from "../layout/geometry.ts";
 import { visualWrapSkip } from "../layout/floatOrder.ts";
 import { effectiveFrameWidth, effectiveWidth, frameOffset, hasTextColumns, isTextOnly, setFramePosition, setWrap } from "../layout/model.ts";
 import { blockForMove, isSamePlace, moveGaps, pickGap, placeAboveEarlierFloats, planPlacement, type GapTop, type Placement } from "../layout/placement.ts";
@@ -50,6 +50,215 @@ export function setUpBlockMove(root: HTMLElement, context: LayoutContext): void 
     event.preventDefault();
     event.stopPropagation();
     startMove(view, root, context, event);
+  });
+  setUpTextColumnGrips(root, context);
+}
+
+/**
+ * Adds a drag-out grip to every populated text column of an editable media+text block so users can
+ * drag it across the block to swap sides or outside the block to detach it at any paragraph gap.
+ */
+function setUpTextColumnGrips(root: HTMLElement, context: LayoutContext): void {
+  if (!hasTextColumns(context.model)) {
+    return;
+  }
+  for (const textEl of Array.from(root.querySelectorAll<HTMLElement>(":scope > .vml-layout__text[data-side]"))) {
+    const side: TextSide | null = textEl.dataset.side === "left"
+      ? "left"
+      : textEl.dataset.side === "right"
+        ? "right"
+        : null;
+    if (!side || (side === "left" ? context.block.leftText : context.block.rightText) === null) {
+      continue;
+    }
+    const grip = textEl.createDiv({
+      cls: "vml-handle vml-text__grip",
+      attr: {
+        "aria-label": t("detachText"),
+        title: t("detachText"),
+        role: "button",
+      },
+    });
+    grip.tabIndex = 0;
+    setIcon(grip, "grip-vertical");
+    grip.addEventListener("mousedown", (event) => {
+      event.stopPropagation();
+    });
+    grip.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    grip.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      const edits = planDetachTextColumn(context.block, side, side === "left" ? "before" : "after");
+      if (edits) {
+        void commitEdits(context.app, context.sourcePath, edits, context);
+      }
+    });
+    grip.addEventListener("pointerdown", (event) => {
+      const editorEl = root.closest<HTMLElement>(".cm-editor");
+      const view = editorEl ? EditorView.findFromDOM(editorEl) : null;
+      if (event.button !== 0 || !view || root.querySelector(".vml-text-editor") !== null) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      startTextColumnDrag(view, root, textEl, grip, side, context, event);
+    });
+  }
+}
+
+function startTextColumnDrag(
+  view: EditorView,
+  root: HTMLElement,
+  textEl: HTMLElement,
+  grip: HTMLElement,
+  side: TextSide,
+  context: LayoutContext,
+  start: PointerEvent,
+): void {
+  const doc = root.ownerDocument;
+  const win = doc.defaultView ?? window;
+  const text = view.state.doc.toString();
+  const lines = text.split("\n");
+  const widget = root.closest<HTMLElement>(".vml-live-preview");
+  const at = context.position?.() ?? (widget ? view.posAtDOM(widget) : null);
+  const line = at === null ? context.block.openLine : view.state.doc.lineAt(at).number - 1;
+  const block = blockForMove(lines, context.block, line);
+  if (typeof block === "string") {
+    new Notice(t(block === "not-found" ? "writeNotFound" : "writeAmbiguous"));
+    return;
+  }
+  const id = blockIdentity(context.block);
+  if (id) {
+    identifyBlock(block, id);
+  }
+
+  const gaps = moveGaps(lines);
+  const canSwap = planSwapTextSides(block) !== null;
+  const ghost = createDragGhost(doc, null, "text");
+  const indicator = createDropIndicator(doc);
+  let dragging = false;
+  let target: { kind: "swap" } | { kind: "detach"; gapLine: number } | null = null;
+  let pointer = { x: start.clientX, y: start.clientY };
+  let frame = 0;
+
+  const lineTop = (lineIndex: number): number => {
+    const { doc: state } = view.state;
+    const top = lineIndex < state.lines
+      ? view.lineBlockAt(state.line(lineIndex + 1).from).top
+      : view.lineBlockAt(state.length).bottom;
+    return top + view.documentTop;
+  };
+
+  const place = (): void => {
+    const mediaEl = root.querySelector<HTMLElement>(":scope > .vml-layout__media");
+    const sameBlock = textColumnSwapTarget(
+      pointer.x,
+      pointer.y,
+      side,
+      root.getBoundingClientRect(),
+      mediaEl?.getBoundingClientRect() ?? null,
+    );
+    if (sameBlock.insideRoot) {
+      if (sameBlock.swapRect && canSwap) {
+        target = { kind: "swap" };
+        const box = sameBlock.swapRect;
+        indicator.showBox(box.left, box.top, box.right - box.left, box.bottom - box.top, t("swapTextMedia"), true);
+      } else {
+        target = null;
+        indicator.hide();
+      }
+      return;
+    }
+
+    const content = view.contentDOM.getBoundingClientRect();
+    const tops: GapTop[] = gaps.map((gapLine) => ({ line: gapLine, top: lineTop(gapLine) }));
+    const gap = pickGap(tops, pointer.y, false);
+    if (!gap) {
+      target = null;
+      indicator.hide();
+      return;
+    }
+    target = { kind: "detach", gapLine: gap.line };
+    indicator.showLine(content.left, gap.top - view.defaultLineHeight / 2, content.width, t("detachTextHere"));
+  };
+
+  const scroll = (): void => {
+    frame = 0;
+    const rect = view.scrollDOM.getBoundingClientRect();
+    const above = rect.top + SCROLL_EDGE - pointer.y;
+    const below = pointer.y - (rect.bottom - SCROLL_EDGE);
+    const speed = above > 0 ? -edgeSpeed(above) : below > 0 ? edgeSpeed(below) : 0;
+    if (dragging && speed !== 0) {
+      view.scrollDOM.scrollTop += speed;
+      place();
+      frame = win.requestAnimationFrame(scroll);
+    }
+  };
+
+  const stop = (): void => {
+    if (frame) {
+      win.cancelAnimationFrame(frame);
+      frame = 0;
+    }
+    grip.removeClass("is-active");
+    textEl.removeClass("vml-layout__text--dragging");
+    root.removeClass("vml-layout--moving");
+    doc.body.removeClass("vml-is-dragging");
+    ghost.remove();
+    indicator.remove();
+  };
+
+  trackPointer(view.dom, start, {
+    onMove(event) {
+      pointer = { x: event.clientX, y: event.clientY };
+      if (!dragging) {
+        if (Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) < DRAG_THRESHOLD) {
+          return;
+        }
+        dragging = true;
+        grip.addClass("is-active");
+        textEl.addClass("vml-layout__text--dragging");
+        root.addClass("vml-layout--moving");
+        doc.body.addClass("vml-is-dragging");
+      }
+      ghost.move(event.clientX, event.clientY);
+      place();
+      if (!frame) {
+        frame = win.requestAnimationFrame(scroll);
+      }
+    },
+    onEnd() {
+      stop();
+      if (!dragging) {
+        return;
+      }
+      swallowNextClick(doc);
+      if (!target) {
+        return;
+      }
+      if (view.state.doc.toString() !== text) {
+        new Notice(t("writeNotFound"));
+        return;
+      }
+      if (target.kind === "swap") {
+        const swapEdit = planSwapTextSides(block);
+        if (swapEdit) {
+          void commitEdits(context.app, context.sourcePath, [swapEdit], { ...context, view, readSet: [{ fromLine: 0, lines }] });
+        }
+        return;
+      }
+      const edits = planDetachTextColumn(block, side, { gapLine: target.gapLine, docLines: lines });
+      if (edits && edits.length > 0) {
+        void commitEdits(context.app, context.sourcePath, edits, { ...context, view, readSet: [{ fromLine: 0, lines }] });
+      }
+    },
+    onCancel: stop,
   });
 }
 

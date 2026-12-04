@@ -255,6 +255,22 @@ const MESSAGES = {
     zh: "交换图文位置",
     en: "Swap media and text",
   },
+  detachText: {
+    zh: "拆出独立文字块",
+    en: "Detach text to block",
+  },
+  detachTextLeft: {
+    zh: "拆出左侧文字块",
+    en: "Detach left text",
+  },
+  detachTextRight: {
+    zh: "拆出右侧文字块",
+    en: "Detach right text",
+  },
+  detachTextHere: {
+    zh: "拆出文字块到这里",
+    en: "Detach text here",
+  },
   mergeLeft: {
     zh: "合并到左侧",
     en: "Merge to left",

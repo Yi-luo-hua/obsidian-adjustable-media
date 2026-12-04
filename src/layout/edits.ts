@@ -22,6 +22,7 @@ import { textColumnBreaks } from "../markdown/textColumns.ts";
 import { metaFromModel, modelFromBlock, rowEmbeds, type LayoutItem, type LayoutModel, type LayoutRow } from "./model.ts";
 import { sourceAssertionsMatch, type SourceAssertion } from "./sourceAssertions.ts";
 import { blockIdentity } from "./blockIdentity.ts";
+import { moveGaps, planGapInsertion } from "./gaps.ts";
 
 /**
  * Turns layout changes into validated line edits (docs/DESIGN.md, section 3).
@@ -180,6 +181,133 @@ export function planSwapTextSides(block: V2Block): BlockEdit | null {
     return null;
   }
   return anchored(block, 0, block.lines.length - 1, replacement);
+}
+
+export type DetachTextTarget = "before" | "after" | { gapLine: number; docLines: readonly string[] };
+
+/**
+ * Detaches one text column (`left` or `right`) of an editable media+text block into a standalone
+ * V2 `type:"text"` block, either right before/after the source block or at any valid top-level
+ * `moveGaps(docLines)` gap.
+ *
+ * The detached block inherits `textAlign` and `size` and preserves its lines verbatim (with
+ * `keepListOpen` before the closing comment). Removing the last text column cleans up text-only
+ * metadata (`valign`, `textAlign`, `size`) and reconciles `frameWidth` into `width`; when the
+ * other side keeps text, the source opener stays verbatim. Both resulting blocks must pass
+ * `findV2Blocks` round-trip verification.
+ */
+export function planDetachTextColumn(
+  block: V2Block,
+  side: TextSide,
+  target: DetachTextTarget,
+): BlockEdit[] | null {
+  if (!isEditable(block) || block.rows.length === 0) {
+    return null;
+  }
+  const detachedText = side === "left" ? block.leftText : block.rightText;
+  if (!detachedText || detachedText.lines.length === 0) {
+    return null;
+  }
+  const first = block.rows[0];
+  const last = block.rows[block.rows.length - 1];
+  if (!first || !last) {
+    return null;
+  }
+
+  const sourceModel = modelFromBlock(block);
+  const detachedMeta: V2Meta = {
+    rows: [],
+    extra: {
+      type: "text",
+      ...(sourceModel.textAlign === null ? {} : { textAlign: sourceModel.textAlign }),
+      ...(sourceModel.size === null ? {} : { size: sourceModel.size }),
+    },
+  };
+  const detachedLines = wrapLines(detachedText.lines, detachedMeta);
+  if (!textBlockReadsBack(detachedLines, detachedText.lines)) {
+    return null;
+  }
+
+  const nextLeft = side === "left" ? [] : (block.leftText?.lines ?? []);
+  const nextRight = side === "right" ? [] : (block.rightText?.lines ?? []);
+  const remainsWithText = nextLeft.length > 0 || nextRight.length > 0;
+  let remainingOpener: string;
+  if (remainsWithText) {
+    remainingOpener = block.lines[0] ?? "";
+  } else {
+    const nextWidth = sourceModel.width ?? sourceModel.frameWidth;
+    const remainingModel: LayoutModel = {
+      ...sourceModel,
+      width: nextWidth,
+      frameWidth: null,
+      text: { left: null, right: null },
+      valign: null,
+      textAlign: null,
+      size: null,
+      align: nextWidth === null ? null : sourceModel.align,
+      frameOffset: nextWidth === null ? null : sourceModel.frameOffset,
+    };
+    remainingOpener = serializeOpener(metaFromModel(remainingModel));
+  }
+
+  const mediaLines = block.lines.slice(first.line - block.openLine, (last.endLine ?? last.line) - block.openLine + 1);
+  const endsWithIframe = last.embeds[last.embeds.length - 1]?.syntax === "iframe";
+  const remainingLines = [
+    remainingOpener,
+    ...nextLeft,
+    ...mediaLines,
+    ...(endsWithIframe ? [""] : []),
+    ...keepListOpen(nextRight),
+    CLOSE_LINE,
+  ];
+  const expectedEmbeds = block.rows.map((row) => row.embeds);
+  if (!blockReadsBack(remainingLines, block.meta.version, expectedEmbeds, nextLeft, nextRight, remainingOpener)) {
+    return null;
+  }
+
+  const lastLine = block.lines.length - 1;
+  if (target === "before") {
+    return [anchored(block, 0, lastLine, [...detachedLines, "", ...remainingLines])];
+  }
+  if (target === "after") {
+    return [anchored(block, 0, lastLine, [...remainingLines, "", ...detachedLines])];
+  }
+
+  const normalized = target.docLines.map(stripCarriageReturn);
+  if (block.openLine < 0 || block.closeLine >= normalized.length || !matchesAt(normalized, block.lines, block.openLine)) {
+    return null;
+  }
+  if (!moveGaps(normalized).includes(target.gapLine)) {
+    return null;
+  }
+  if (target.gapLine === block.openLine) {
+    return [anchored(block, 0, lastLine, [...detachedLines, "", ...remainingLines])];
+  }
+  const immediatelyAfter = target.gapLine === block.closeLine + 1
+    || (target.gapLine === block.closeLine + 2
+      && isBlank(normalized[block.closeLine + 1])
+      && (target.gapLine === normalized.length || !isBlank(normalized[target.gapLine])));
+  if (immediatelyAfter) {
+    return [anchored(block, 0, lastLine, [...remainingLines, "", ...detachedLines])];
+  }
+
+  return [
+    anchored(block, 0, lastLine, remainingLines),
+    planGapInsertion(target.docLines, target.gapLine, detachedLines, false),
+  ];
+}
+
+function textBlockReadsBack(lines: readonly string[], expectedLines: readonly string[]): boolean {
+  const [after, ...others] = findV2Blocks(lines);
+  return after !== undefined
+    && others.length === 0
+    && after.openLine === 0
+    && after.closeLine === lines.length - 1
+    && isEditable(after)
+    && isTextBlock(after)
+    && after.rows.length === 0
+    && after.rightText === null
+    && sameLines(textOf(after, "left"), expectedLines);
 }
 
 /**
