@@ -199,7 +199,7 @@ $$
 | `src/layout/writeBack.ts` | 唯一的笔记写入入口（校验原文后走编辑器事务或 `vault.process`）与导出二进制附件写入（`allocateExportPaths`、`writeExportBinary`） |
 | `src/export/` | 静态导出类型契约（`contract.ts`）、全源码规划／选区切片／前导上下文／锚点与 Callout 对齐（`sourcePlan.ts`）与纸张／可打印版心几何和近似分页参考线计算（`paperPresets.ts`） |
 | `src/desktop/` | 桌面端 PNG 导出原生像素分片拼接规划（`pngTiles.ts`）、延迟加载 `@electron/remote` 截图桥接（`electronCapture.ts`）与色块哨兵校验截图宿主（`capturePng.ts`） |
-| `src/view/` | 布局共享渲染（`layoutView.ts`）、静态导出核心与合作接口（`staticExport.ts`）、分页打印降级与适配（`printPagination.ts`、`printView.ts`）、只读纸面宽度参考预览弹窗（`printPreviewModal.ts`）、实时预览与交互（`livePreview.ts`、`interactions.ts`、`blockDrag.ts`、`calloutImages.ts`、`plainDrag.ts`、`plainWebEmbeds.ts`、`imageMenu.ts`、`tableMenu.ts`、`mediaViewer.ts`、`captionModal.ts`、`textLayoutModal.ts`）、媒体适配（`media.ts`、`mediaRefresh.ts`、`excalidraw.ts`、`webEmbed.ts`、`videoSource.ts`）、文字栏就地编辑（`textEditing.ts`、`columnEditor.ts`、`columnKeys.ts`、`columnWidgets.ts`、`hangingIndent.ts`、`linkSuggest.ts`）、阅读环绕维护（`wrapGuard.ts`、`readingView.ts`、`readingWrap.ts`、`readingLists.ts`、`readingParagraphs.ts`、`readingQuotes.ts`、`modeScroll.ts`）、宿主/窗格/跨窗口适配（`viewEnvironment.ts`、`obsidianInternals.ts`、`windows.ts`）与双语文案（`messages.ts`） |
+| `src/view/` | 布局共享渲染（`layoutView.ts`）、静态导出核心与合作接口（`staticExport.ts`）、分页打印降级与适配（`printPagination.ts`、`printView.ts`）、只读纸面宽度参考预览弹窗（`printPreviewModal.ts`）、实时预览与交互（`livePreview.ts`、`interactions.ts`、`blockDrag.ts`、`calloutImages.ts`、`plainDrag.ts`、`plainWebEmbeds.ts`、`imageMenu.ts`、`imageCopy.ts`、`tableMenu.ts`、`mediaViewer.ts`、`captionModal.ts`、`textLayoutModal.ts`）、媒体适配（`media.ts`、`mediaRefresh.ts`、`excalidraw.ts`、`webEmbed.ts`、`videoSource.ts`）、文字栏就地编辑（`textEditing.ts`、`columnEditor.ts`、`columnKeys.ts`、`columnWidgets.ts`、`hangingIndent.ts`、`linkSuggest.ts`）、阅读环绕维护（`wrapGuard.ts`、`readingView.ts`、`readingWrap.ts`、`readingLists.ts`、`readingParagraphs.ts`、`readingQuotes.ts`、`modeScroll.ts`）、宿主/窗格/跨窗口适配（`viewEnvironment.ts`、`obsidianInternals.ts`、`windows.ts`）与双语文案（`messages.ts`） |
 | `src/guide/` | 首次引导、更新说明弹窗与离线示例笔记写入 |
 | `src/input/` | 拖入 / 粘贴后的自动转换（`autoConvert.ts`、`insertion.ts`） |
 | `src/commands/` | 命令与选区／表格／分栏标记修改规划（`register.ts`、`plans.ts`、`tablePlans.ts`、`textColumnBreak.ts`）及桌面端 PNG 导出命令（`exportPng.ts`） |
@@ -208,6 +208,8 @@ $$
 数据流：笔记文本 → `lineContext` → `v2` 解析出块 → `model` → 视图渲染；用户操作 → `model` 的操作函数得到新模型 → `edits` 规划修改 → `writeBack` 写入 → Obsidian 重新渲染。
 
 解析、布局模型、修改规划等纯逻辑由 `tests/` 直接导入测试。宿主相关代码包括 `src/view/`、`src/input/autoConvert.ts`、`src/commands/register.ts`、`src/settings.ts`、`src/guide/` 和写入入口 `src/layout/writeBack.ts`；`editorTransaction.ts` 等模块依赖 CodeMirror。需要直接由 Node 执行的纯模块不得以值导入 `obsidian`；宿主适配器测试通过显式模拟依赖加载，见 `tests/support/mockedModule.ts`。
+
+`src/view/imageCopy.ts` 负责布局项与图片查看器的只读复制（不修改笔记与存储格式）：桌面端通过延迟加载 Electron 剪贴板写入库内原图或经 `requestUrl` 拉取的无跨域远程图（不支持原生解码的格式回退离屏 Canvas 转 PNG），移动端直接向 `ClipboardItem` 传入 `Promise<Blob>` 保持手势激活；同时支持全类型嵌入源码复制及折叠选区下的 `Ctrl/Cmd+C`。
 
 ## 3. 写入规则
 

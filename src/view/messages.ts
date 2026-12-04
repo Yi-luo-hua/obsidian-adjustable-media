@@ -139,6 +139,26 @@ const MESSAGES = {
     zh: "移出布局块",
     en: "Move out of layout",
   },
+  copyImage: {
+    zh: "复制图片",
+    en: "Copy image",
+  },
+  copyEmbed: {
+    zh: "复制嵌入",
+    en: "Copy embed",
+  },
+  copiedImage: {
+    zh: "已复制图片。",
+    en: "Image copied.",
+  },
+  copiedEmbed: {
+    zh: "已复制嵌入。",
+    en: "Embed copied.",
+  },
+  copyImageFailed: {
+    zh: "复制图片失败。",
+    en: "Could not copy image.",
+  },
   wrapNone: {
     zh: "不环绕文字",
     en: "No text wrap",

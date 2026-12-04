@@ -42,6 +42,7 @@ import {
 import { writeBlockEdits, type WriteOptions } from "../layout/writeBack.ts";
 import { CaptionModal } from "./captionModal.ts";
 import { createDragGhost } from "./dragGhost.ts";
+import { copyEmbedText, copyImageBitmap } from "./imageCopy.ts";
 import { applySizing } from "./layoutView.ts";
 import { resolveMedia } from "./media.ts";
 import { liveMediaUrl } from "./mediaRefresh.ts";
@@ -249,7 +250,11 @@ function openViewer(context: LayoutContext, position: ItemPosition): void {
       if (rowIndex === position.row && itemIndex === position.index) {
         index = images.length;
       }
-      images.push({ url: liveMediaUrl(media.url, media.file?.path), alt: item.embed.alt || item.embed.target });
+      images.push({
+        url: liveMediaUrl(media.url, media.file?.path),
+        alt: item.embed.alt || item.embed.target,
+        file: media.file,
+      });
     });
   });
   if (images.length > 0) {
@@ -270,13 +275,22 @@ function setUpItem(root: HTMLElement, itemEl: HTMLElement, position: ItemPositio
   itemEl.addEventListener("contextmenu", (event) => {
     event.preventDefault();
     event.stopPropagation();
-    showItemMenu(event, context, position);
+    showItemMenu(event, context, position, itemEl);
   });
   itemEl.addEventListener("keydown", (event) => {
     if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
       event.preventDefault();
       const rect = itemEl.getBoundingClientRect();
-      showItemMenu({ x: rect.left + 16, y: rect.top + 16 }, context, position);
+      showItemMenu({ x: rect.left + 16, y: rect.top + 16 }, context, position, itemEl);
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "c") {
+      if (itemEl.ownerDocument?.getSelection?.()?.isCollapsed === false) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      void copyEmbedText(item, itemEl.ownerDocument?.defaultView ?? undefined);
     }
   });
 
@@ -300,18 +314,18 @@ function setUpItem(root: HTMLElement, itemEl: HTMLElement, position: ItemPositio
       grip.setAttribute("aria-label", t("webLayoutActions"));
       grip.setAttribute("title", t("webLayoutActions"));
       grip.addEventListener("contextmenu", event => {
-        event.preventDefault(); event.stopPropagation(); showItemMenu(event, context, position);
+        event.preventDefault(); event.stopPropagation(); showItemMenu(event, context, position, itemEl);
       });
       grip.addEventListener("click", event => {
         event.preventDefault(); event.stopPropagation();
         const rect = grip.getBoundingClientRect();
-        if (!moved) toggleMenu(() => showItemMenu({ x: rect.right + 4, y: rect.top }, context, position));
+        if (!moved) toggleMenu(() => showItemMenu({ x: rect.right + 4, y: rect.top }, context, position, itemEl));
       });
       grip.addEventListener("keydown", event => {
         if (event.key !== "Enter" && event.key !== " ") return;
         event.preventDefault(); event.stopPropagation();
         const rect = grip.getBoundingClientRect();
-        toggleMenu(() => showItemMenu({ x: rect.right + 4, y: rect.top }, context, position));
+        toggleMenu(() => showItemMenu({ x: rect.right + 4, y: rect.top }, context, position, itemEl));
       });
     }
   }
@@ -902,7 +916,12 @@ function movedPast(start: PointerEvent, move: PointerEvent): boolean {
   return Math.hypot(move.clientX - start.clientX, move.clientY - start.clientY) >= RESIZE_THRESHOLD;
 }
 
-function showItemMenu(at: MouseEvent | { x: number; y: number }, context: LayoutContext, position: ItemPosition): Menu | null {
+function showItemMenu(
+  at: MouseEvent | { x: number; y: number },
+  context: LayoutContext,
+  position: ItemPosition,
+  itemEl?: HTMLElement,
+): Menu | null {
   const row = context.model.rows[position.row];
   const item = row?.items[position.index];
   if (!row || !item) {
@@ -997,6 +1016,19 @@ function showItemMenu(at: MouseEvent | { x: number; y: number }, context: Layout
     }
   }
 
+  const media = item.embed.kind === "mermaid" ? null : resolveMedia(context.app, item.embed, context.sourcePath);
+  const win = itemEl?.ownerDocument?.defaultView ?? undefined;
+  if (item.embed.kind === "image" && media) {
+    const mediaEl = itemEl?.querySelector<HTMLElement>(".vml-item__media") ?? null;
+    const imgEl = mediaEl && mediaEl.tagName === "IMG" ? (mediaEl as HTMLImageElement) : null;
+    menu.addItem((entry) => entry.setTitle(t("copyImage")).setIcon("copy").setSection("vml-copy").onClick(() => {
+      void copyImageBitmap(context.app, { file: media.file, url: liveMediaUrl(media.url, media.file?.path), imgEl }, win);
+    }));
+  }
+  menu.addItem((entry) => entry.setTitle(t("copyEmbed")).setIcon("clipboard-copy").setSection("vml-copy").onClick(() => {
+    void copyEmbedText(item, win);
+  }));
+
   // Nothing is deleted: the embed goes on its own line right after the block.
   menu.addItem((entry) => entry.setTitle(t("moveOut")).setIcon("log-out").setSection("vml-move").onClick(() => {
     const taken = removeItem(context.model, position);
@@ -1007,7 +1039,6 @@ function showItemMenu(at: MouseEvent | { x: number; y: number }, context: Layout
 
   // Obsidian's own actions for the media file, as on any link: reveal it in the file list or the
   // system's file manager, open it, copy its path, and whatever other plugins add.
-  const media = item.embed.kind === "mermaid" ? null : resolveMedia(context.app, item.embed, context.sourcePath);
   if (media?.file) {
     context.app.workspace.trigger("file-menu", menu, media.file, "link-context-menu");
   }

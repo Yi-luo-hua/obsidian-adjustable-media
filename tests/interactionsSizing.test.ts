@@ -282,6 +282,7 @@ async function createInteractionsHarness(options: { writeOk?: boolean } = {}) {
     },
     "./captionModal.ts": { CaptionModal: class {} },
     "./dragGhost.ts": { createDragGhost: () => ({ move() {}, hide() {}, remove() {} }) },
+    "./imageCopy.ts": { copyEmbedText: async () => true, copyImageBitmap: async () => true },
     "./layoutView.ts": layoutView,
     "./media.ts": { resolveMedia: () => null },
     "./mediaRefresh.ts": { liveMediaUrl: (url: string) => url },

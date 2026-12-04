@@ -1,11 +1,13 @@
-import { Modal, setIcon, type App } from "obsidian";
+import { Modal, setIcon, type App, type TFile } from "obsidian";
 
+import { copyImageBitmap } from "./imageCopy.ts";
 import { t } from "./messages.ts";
 import { trackPointer } from "./pointer.ts";
 
 export interface ViewerImage {
   url: string;
   alt: string;
+  file?: TFile | null;
 }
 
 const MAX_ZOOM = 10;
@@ -38,10 +40,35 @@ export class MediaViewer extends Modal {
     this.containerEl.addClass("vml-viewer-container");
     const stage = this.stageEl = this.contentEl.createDiv({ cls: "vml-viewer__stage" });
     const image = this.imageEl = stage.createEl("img", { cls: "vml-viewer__image", attr: { draggable: "false" } });
+    const copyButton = this.contentEl.createDiv({
+      cls: "vml-viewer__copy clickable-icon",
+      attr: { "aria-label": t("copyImage"), title: t("copyImage"), role: "button", tabindex: "0" },
+    });
+    setIcon(copyButton, "copy");
+    copyButton.addEventListener("click", (event) => {
+      event.stopPropagation();
+      this.copyCurrentImage();
+    });
+    copyButton.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        event.stopPropagation();
+        this.copyCurrentImage();
+      }
+    });
     // A full-screen modal gets no close button from Obsidian 1.13, so the viewer brings its own.
     const closeButton = this.contentEl.createDiv({ cls: "vml-viewer__close clickable-icon", attr: { "aria-label": t("close"), role: "button" } });
     setIcon(closeButton, "x");
     closeButton.addEventListener("click", () => this.close());
+
+    this.scope.register(["Mod"], "c", () => {
+      const doc = this.containerEl.ownerDocument ?? (typeof document !== "undefined" ? document : null);
+      if (doc?.getSelection?.()?.isCollapsed === false) {
+        return;
+      }
+      this.copyCurrentImage();
+      return false;
+    });
 
     if (this.images.length > 1) {
       this.counterEl = this.contentEl.createDiv({ cls: "vml-viewer__counter" });
@@ -97,6 +124,15 @@ export class MediaViewer extends Modal {
 
   override onClose(): void {
     this.contentEl.empty();
+  }
+
+  private copyCurrentImage(): void {
+    const current = this.images[this.index];
+    if (!current) {
+      return;
+    }
+    const win = this.containerEl.ownerDocument?.defaultView ?? undefined;
+    void copyImageBitmap(this.app, { file: current.file ?? null, url: current.url, imgEl: this.imageEl }, win);
   }
 
   private go(step: number): void {
