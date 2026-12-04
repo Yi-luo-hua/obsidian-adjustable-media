@@ -6,6 +6,9 @@
 
 - **Consistent multi-item rows.** Images and other media use the same proportions in Live Preview, Reading View, and exports. Rows without a saved height fill the available width. Resize handles start from the displayed dimensions.
 - **Export preview and PDF pagination.** Open **Export preview…** from the note menu to inspect paper size, margins, scale, and page guides before opening Obsidian’s PDF export dialog. The preview flags floats and media/text columns that need to reflow. PDF export also improves list wrapping beside floats and preserves Better Export PDF block anchors.
+
+  ![The Export preview command in the Obsidian note menu](https://raw.githubusercontent.com/Yi-luo-hua/obsidian-adjustable-media/2.0.0/docs/releases/2.0.0-export-preview.png)
+
 - **PNG export on desktop.** Preview and save a full note or a selection with **Export as PNG** or **Export selection as PNG…**. Save to a file or to your vault’s attachment folder. Long notes split into multiple images automatically. PNG can include live web embeds and video frames. PDF uses clickable cards for web embeds in layouts.
 - **Static export API.** Integrations can use `plugin.api.exportV1` to render a note snapshot into a container in continuous or paged mode.
 - **Copy and refresh media.** Copy an image or its Markdown embed from a layout item. `Ctrl/Cmd+C` copies the embed when a layout item is focused and copies the image in the image viewer. In-place vault attachment edits refresh displayed media, Callout images, and the open image viewer.
