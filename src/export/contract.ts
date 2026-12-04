@@ -39,6 +39,8 @@ export interface StaticExportRequest {
   readonly timeoutMs?: number;
   /** Wait for decoded video current frame (`readyState >= 2`) instead of metadata only (used by PNG capture). */
   readonly waitForVideoFrames?: boolean;
+  /** Render live web embeds (`<iframe>` and native Markdown web embeds) instead of offline link cards. */
+  readonly renderWebEmbeds?: boolean;
 }
 
 export interface StaticExportHandle {

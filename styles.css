@@ -799,19 +799,100 @@
   touch-action: none;
 }
 
-.vml-static-content .vml-item .vml-item__web {
+.vml-static-content .vml-item .vml-item__web.vml-item__web--card {
   height: auto;
   min-height: 0;
-  padding: 8px;
+  padding: 0;
+  background: transparent;
+  overflow: visible;
   overflow-wrap: anywhere;
+}
+
+.vml-print-preview__sheet--png .vml-item__web iframe,
+.vml-png-sheet .vml-item__web iframe {
+  pointer-events: none;
+}
+
+.vml-item__web .vml-web-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m, 8px);
+  background: var(--background-secondary);
+  color: var(--text-normal);
+  text-decoration: none;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.vml-item__web .vml-web-card:hover {
+  border-color: color-mix(in srgb, var(--interactive-accent) 55%, var(--background-modifier-border));
+  text-decoration: none;
+}
+
+.vml-web-card__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.vml-web-card__title {
+  font-size: var(--font-ui-medium, 14px);
+  font-weight: var(--font-semibold, 600);
+  line-height: 1.35;
+  color: var(--text-normal);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.vml-web-card__arrow {
+  flex: 0 0 auto;
+  font-size: var(--font-ui-small, 13px);
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+
+.vml-web-card__meta {
+  font-size: var(--font-ui-smaller, 12px);
+  line-height: 1.3;
+  color: var(--text-muted);
+  font-family: var(--font-monospace);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 @media print {
   .vml-item .vml-item__web {
     height: auto;
     min-height: 0;
-    padding: 8px;
+    padding: 0;
+    background: transparent;
+    overflow: visible;
     overflow-wrap: anywhere;
+  }
+
+  .vml-item__web .vml-web-card {
+    background: #f8f9fb;
+    border-color: #d0d7de;
+    color: #1f2328;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  .vml-web-card__title {
+    color: #1f2328;
+  }
+
+  .vml-web-card__arrow,
+  .vml-web-card__meta {
+    color: #57606a;
   }
 }
 
@@ -2360,6 +2441,70 @@ body.vml-is-dragging * {
   display: none;
 }
 
+.vml-print-preview__topbar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.vml-print-preview__mode-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  gap: 2px;
+  border-radius: var(--radius-m, 6px);
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+}
+
+.vml-print-preview__mode-switch .vml-print-preview__mode-btn {
+  padding: 4px 12px;
+  height: auto;
+  border: 1px solid transparent;
+  border-radius: var(--radius-s, 4px);
+  background-color: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-medium, 500);
+  cursor: pointer;
+}
+
+.vml-print-preview__mode-switch .vml-print-preview__mode-btn:hover {
+  color: var(--text-normal);
+  background-color: var(--background-modifier-hover);
+  box-shadow: none;
+}
+
+.vml-print-preview__mode-switch .vml-print-preview__mode-btn.is-active {
+  background-color: var(--background-primary);
+  color: var(--text-normal);
+  border-color: var(--background-modifier-border);
+  box-shadow: var(--shadow-xs, 0 1px 2px rgb(0 0 0 / 0.1));
+}
+
+.vml-print-preview__actions {
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vml-print-preview__action-btn {
+  padding: 5px 14px;
+  height: auto;
+  font-weight: var(--font-medium, 500);
+  cursor: pointer;
+}
+
+.vml-print-preview__action-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .vml-print-preview__toolbar {
   flex: 0 0 auto;
   display: flex;
@@ -2426,45 +2571,66 @@ body.vml-is-dragging * {
   border-color: var(--interactive-accent);
 }
 
-.vml-print-preview__toggle {
-  cursor: pointer;
-  user-select: none;
-}
-
-.vml-print-preview__checkbox {
-  margin: 0;
-  cursor: pointer;
-}
-
-.vml-print-preview__readout {
-  margin-inline-start: auto;
-  display: inline-flex;
-  align-items: center;
+.vml-print-preview__scale-control {
   gap: 6px;
-  font-size: var(--font-ui-small);
+}
+
+.vml-print-preview__scale-value {
+  min-width: 34px;
+  text-align: end;
+  color: var(--text-normal);
   font-variant-numeric: tabular-nums;
 }
 
-.vml-print-preview__width-badge,
-.vml-print-preview__zoom-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--background-primary);
-  border: 1px solid var(--background-modifier-border);
-  color: var(--text-normal);
-  font-weight: var(--font-medium, 500);
-  white-space: nowrap;
+.vml-print-preview__scale-slider {
+  width: 112px;
+  cursor: pointer;
 }
 
-.vml-print-preview__zoom-badge {
+.vml-print-preview__width-presets {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  gap: 2px;
+  border-radius: var(--radius-s, 4px);
+  background: var(--background-primary-alt, var(--background-primary));
+  border: 1px solid var(--background-modifier-border);
+}
+
+.vml-print-preview__width-presets .vml-print-preview__preset-btn {
+  padding: 2px 8px;
+  height: auto;
+  border: 1px solid transparent;
+  border-radius: var(--radius-s, 4px);
+  background-color: transparent;
+  box-shadow: none;
   color: var(--text-muted);
-  font-weight: var(--font-normal, 400);
+  font-size: var(--font-ui-smaller, 11px);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.vml-print-preview__width-presets .vml-print-preview__preset-btn:hover {
+  color: var(--text-normal);
+  background-color: var(--background-modifier-hover);
+  box-shadow: none;
+}
+
+.vml-print-preview__width-presets .vml-print-preview__preset-btn.is-active {
+  background-color: var(--interactive-accent);
+  color: var(--text-on-accent);
+  border-color: var(--interactive-accent);
+}
+
+.vml-print-preview__unit {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller, 11px);
 }
 
 .vml-print-preview__summary {
   flex: 0 0 auto;
+  max-height: 76px;
+  overflow-y: auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -2478,28 +2644,18 @@ body.vml-is-dragging * {
 }
 
 .vml-print-preview__status {
-  color: var(--text-muted);
-}
-
-.vml-print-preview__badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: var(--font-ui-smaller, 11px);
-  font-weight: var(--font-medium, 500);
-}
-
-.vml-print-preview__badge--clean {
-  background: color-mix(in srgb, var(--color-green, #22c55e) 14%, transparent);
   color: var(--text-normal);
-  border: 1px solid color-mix(in srgb, var(--color-green, #22c55e) 35%, var(--background-modifier-border));
+  font-variant-numeric: tabular-nums;
 }
 
 .vml-print-preview__hint {
   margin-inline-start: auto;
-  color: var(--text-faint);
+  color: var(--text-muted);
   font-size: var(--font-ui-smaller, 11px);
+}
+
+.vml-print-preview__hint--solo {
+  margin-inline-start: 0;
 }
 
 .vml-print-preview__summary-title {
@@ -2559,40 +2715,88 @@ body.vml-is-dragging * {
   transform: none;
 }
 
+.vml-print-preview__zoom-wrap.vml-print-preview--measuring .vml-print-preview__content-host {
+  transform: none;
+}
+
+.vml-print-preview__zoom-wrap.vml-print-preview--measuring .vml-print-preview__scale-box {
+  height: auto;
+}
+
 .vml-print-preview__sheet,
 .vml-print-preview__sheet.markdown-preview-view {
-  box-sizing: content-box;
-  width: var(--vml-preview-width, 718px);
+  box-sizing: border-box;
+  width: var(--vml-preview-paper-width, 793.7px);
   max-width: none;
   height: auto;
   min-height: 0;
   overflow: visible;
-  padding: var(--vml-preview-pad-y, 24px) var(--vml-preview-pad-x, 28px);
+  padding: var(--vml-preview-pad-y, 38.4px) var(--vml-preview-pad-x, 38.4px);
   background: var(--background-primary);
   color: var(--text-normal);
-  border: 1px solid var(--background-modifier-border);
+  border: 0;
+  outline: 1px solid var(--background-modifier-border);
   border-radius: var(--radius-s, 4px);
   box-shadow: var(--shadow-s);
-  font-family: var(--font-print, var(--font-text));
   position: relative;
+}
+
+/* PDF preview mirrors printed light paper even when Obsidian uses a dark theme. */
+.vml-print-preview__sheet--pdf,
+.vml-print-preview__sheet--pdf.markdown-preview-view {
+  color-scheme: light;
+  --background-primary: #ffffff;
+  --background-primary-alt: #f8f8f8;
+  --background-secondary: #f4f4f4;
+  --background-secondary-alt: #ececec;
+  --text-normal: #222222;
+  --text-muted: #5c5c5c;
+  --text-faint: #8a8a8a;
+  --background-modifier-border: #dcdcdc;
+  --background-modifier-border-hover: #c8c8c8;
+  --code-background: #f5f5f5;
+  background: #ffffff;
+  color: #222222;
+  font-family: var(--font-print, var(--font-text));
+}
+
+.vml-print-preview__scale-box {
+  position: relative;
+  width: 100%;
+  height: var(--vml-preview-scaled-height, auto);
 }
 
 .vml-print-preview__content-host {
   position: relative;
   box-sizing: border-box;
-  width: var(--vml-preview-width, 718px);
+  width: 100%;
   max-width: none;
 }
 
-/* Mirror @media print visual rules inside the simulated paper sheet. */
-.vml-print-preview__sheet .vml-layout {
+.vml-print-preview__sheet--pdf .vml-print-preview__content-host {
+  width: var(--vml-preview-width, 716.9px);
+  transform: scale(var(--vml-preview-content-scale, 1));
+  transform-origin: top left;
+}
+
+.vml-print-preview__sheet--png,
+.vml-print-preview__sheet--png.markdown-preview-view {
+  font-family: var(--font-text);
+}
+
+.vml-print-preview__sheet--png .vml-print-preview__content-host {
+  width: 100%;
+}
+
+/* Mirror @media print visual rules strictly inside the PDF paper sheet (never PNG). */
+.vml-print-preview__sheet--pdf .vml-layout {
   border: 0;
   padding: 0;
   outline: none;
   box-shadow: none;
 }
 
-.vml-print-preview__sheet .vml-print-flow {
+.vml-print-preview__sheet--pdf .vml-print-flow {
   clear: both;
   float: none;
 }
@@ -2601,15 +2805,34 @@ body.vml-is-dragging * {
   background: transparent;
 }
 
-/* Use simulated paper height instead of 82vh so modal height never distorts tall-media caps. */
-.vml-print-preview__sheet .vml-row--proportioned .vml-media-frame {
+.vml-print-preview__sheet--png .vml-item__web:not(.vml-item__web--card) {
+  background: var(--background-secondary);
+}
+
+.vml-print-preview__sheet--pdf .vml-item__web .vml-web-card {
+  background: #f8f9fb;
+  border-color: #d8dde6;
+  color: #1f2328;
+}
+
+.vml-print-preview__sheet--pdf .vml-web-card__title {
+  color: #1f2328;
+}
+
+.vml-print-preview__sheet--pdf .vml-web-card__arrow,
+.vml-print-preview__sheet--pdf .vml-web-card__meta {
+  color: #57606a;
+}
+
+/* Use simulated paper height instead of 82vh so modal height never distorts tall-media caps in PDF mode. */
+.vml-print-preview__sheet--pdf .vml-row--proportioned .vml-media-frame {
   max-block-size: min(
     var(--vml-frame-max-height, calc(var(--vml-preview-page-height, 1000px) * 0.82)),
     calc(var(--vml-preview-page-height, 1000px) * 0.82)
   );
 }
 
-.vml-print-preview__sheet .vml-row--single .vml-item__media {
+.vml-print-preview__sheet--pdf .vml-row--single .vml-item__media {
   max-height: calc(var(--vml-preview-page-height, 1000px) * 0.82);
 }
 
@@ -2630,14 +2853,18 @@ body.vml-is-dragging * {
 
 .vml-print-preview__guide-line {
   position: absolute;
-  inset-inline: -16px;
+  inset-inline: 0;
   top: var(--vml-guide-top, 0px);
   border-top: 1px dashed color-mix(in srgb, var(--interactive-accent) 65%, var(--text-muted));
 }
 
+.vml-print-preview__guide-line--png {
+  border-top-color: color-mix(in srgb, var(--color-orange, #f59e0b) 70%, var(--text-muted));
+}
+
 .vml-print-preview__guide-label {
   position: absolute;
-  inset-inline-end: 0;
+  inset-inline-end: 4px;
   top: -10px;
   padding: 1px 6px;
   border-radius: 999px;
@@ -2650,6 +2877,10 @@ body.vml-is-dragging * {
   white-space: nowrap;
 }
 
+.vml-print-preview__guide-line--png .vml-print-preview__guide-label {
+  border-color: color-mix(in srgb, var(--color-orange, #f59e0b) 48%, var(--background-modifier-border));
+}
+
 @media (max-width: 680px) {
   .modal.vml-print-preview-modal {
     width: 96vw;
@@ -2658,10 +2889,6 @@ body.vml-is-dragging * {
 
   .vml-print-preview__viewport {
     padding: 10px;
-  }
-
-  .vml-print-preview__readout {
-    margin-inline-start: 0;
   }
 
   .vml-print-preview__hint {

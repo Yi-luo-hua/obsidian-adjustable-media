@@ -1,7 +1,9 @@
 import { Platform } from "obsidian";
 
+import { deriveExternalPartPaths, ensurePngExtension, joinFsPath } from "./pngTiles.ts";
+
 /**
- * Lazy desktop-only Electron viewport capture bridge.
+ * Lazy desktop-only Electron viewport capture and save-dialog bridge.
  *
  * Keeps zero static imports of `electron`, `@electron/remote`, or Node modules so
  * mobile builds never execute or resolve desktop runtime dependencies.
@@ -10,6 +12,20 @@ import { Platform } from "obsidian";
 export interface DesktopCaptureBridge {
   /** Capture the full viewport of `win` as PNG bytes, or return `null` if no matching webContents is available. */
   captureViewportPng(win: Window): Promise<Uint8Array<ArrayBuffer> | null>;
+}
+
+export type SaveDialogResult =
+  | { readonly status: "selected"; readonly filePath: string }
+  | { readonly status: "canceled" }
+  | { readonly status: "unavailable" };
+
+export interface DesktopFileSaveBridge {
+  /** Open the native OS save dialog for a PNG file on desktop. */
+  pickSavePngPath(win: Window, defaultFileName: string, title: string, defaultDir?: string): Promise<SaveDialogResult>;
+  /** Allocate collision-free external paths for multi-part exports without overwriting unrelated sibling files. */
+  allocateExternalPartPaths?(win: Window, chosenFilePath: string, partCount: number): Promise<string[]>;
+  /** Write raw PNG bytes to an absolute external filesystem path on desktop. */
+  writeExternalPngFile(win: Window, filePath: string, data: Uint8Array<ArrayBuffer>, exclusive?: boolean): Promise<void>;
 }
 
 interface ElectronNativeImage {
@@ -31,12 +47,35 @@ interface ElectronBrowserWindow {
   getContentBounds?(): { width: number; height: number };
 }
 
+interface ElectronSaveDialogOptions {
+  readonly title?: string;
+  readonly defaultPath?: string;
+  readonly filters?: ReadonlyArray<{ readonly name: string; readonly extensions: readonly string[] }>;
+}
+
+interface ElectronSaveDialogResponse {
+  readonly canceled?: boolean;
+  readonly filePath?: string;
+}
+
 interface ElectronRemoteModule {
   getCurrentWebContents?(): ElectronWebContents | null | undefined;
+  getCurrentWindow?(): ElectronBrowserWindow | null | undefined;
+  dialog?: {
+    showSaveDialog?(
+      browserWindowOrOptions: ElectronBrowserWindow | ElectronSaveDialogOptions,
+      options?: ElectronSaveDialogOptions,
+    ): Promise<ElectronSaveDialogResponse>;
+  };
   BrowserWindow?: {
     getFocusedWindow?(): ElectronBrowserWindow | null | undefined;
     getAllWindows?(): ElectronBrowserWindow[];
   };
+}
+
+interface NodeFsPromisesModule {
+  access?(filePath: string): Promise<void>;
+  writeFile?(filePath: string, data: Uint8Array, options?: { flag?: string }): Promise<void>;
 }
 
 interface WindowWithRequire extends Window {
@@ -169,4 +208,140 @@ export async function captureViewportPng(win: Window): Promise<Uint8Array<ArrayB
 
 export const desktopCaptureBridge: DesktopCaptureBridge = {
   captureViewportPng,
+};
+
+function loadNodeFsPromises(win: Window | undefined): NodeFsPromisesModule | null {
+  const candidates = [win, typeof window !== "undefined" ? window : undefined];
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    const loader = (candidate as WindowWithRequire).require;
+    if (typeof loader !== "function") continue;
+    try {
+      const mod = loader("fs/promises");
+      if (typeof mod === "object" && mod !== null && typeof (mod as NodeFsPromisesModule).writeFile === "function") {
+        return mod;
+      }
+    } catch {
+      // Try fallback window
+    }
+  }
+  return null;
+}
+
+/**
+ * Prompt the user with the native OS Save dialog on desktop.
+ * Never touches Electron/Node APIs on non-desktop runtimes.
+ */
+export async function pickSavePngPath(
+  win: Window,
+  defaultFileName: string,
+  title: string,
+  defaultDir?: string,
+): Promise<SaveDialogResult> {
+  if (!Platform.isDesktopApp) {
+    return { status: "unavailable" };
+  }
+  const mainWin = typeof window !== "undefined" ? window : undefined;
+  const remote = loadElectronRemote(win) ?? (mainWin && mainWin !== win ? loadElectronRemote(mainWin) : null);
+  const dialog = remote?.dialog;
+  if (!dialog || typeof dialog.showSaveDialog !== "function") {
+    return { status: "unavailable" };
+  }
+  const safeName = ensurePngExtension(defaultFileName) || "export.png";
+  const defaultPath = defaultDir ? joinFsPath(defaultDir, safeName) : safeName;
+  const dialogOptions: ElectronSaveDialogOptions = {
+    title,
+    defaultPath,
+    filters: [{ name: "PNG", extensions: ["png"] }],
+  };
+  const ownerWindow = remote?.BrowserWindow?.getFocusedWindow?.() ?? remote?.getCurrentWindow?.() ?? undefined;
+  const response = ownerWindow && !ownerWindow.isDestroyed?.()
+    ? await dialog.showSaveDialog(ownerWindow, dialogOptions)
+    : await dialog.showSaveDialog(dialogOptions);
+  if (!response || response.canceled || !response.filePath) {
+    return { status: "canceled" };
+  }
+  const normalized = ensurePngExtension(response.filePath);
+  if (!normalized) {
+    return { status: "canceled" };
+  }
+  return { status: "selected", filePath: normalized };
+}
+
+const MAX_EXTERNAL_COLLISION_ATTEMPTS = 1000;
+
+async function externalFileExists(fsMod: NodeFsPromisesModule, filePath: string): Promise<boolean> {
+  if (typeof fsMod.access !== "function") {
+    return false;
+  }
+  try {
+    await fsMod.access(filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Allocate external PNG paths from a user-selected save path.
+ * Single-part exports honor the exact OS Save-As confirmation; multi-part exports find a
+ * collision-free stem (`-001`, `-002`, ...) so sibling files are never silently overwritten.
+ */
+export async function allocateExternalPartPaths(
+  win: Window,
+  chosenFilePath: string,
+  partCount: number,
+): Promise<string[]> {
+  if (!Platform.isDesktopApp) {
+    throw new Error("External PNG file saving is only available in the Obsidian desktop app.");
+  }
+  const initial = deriveExternalPartPaths(chosenFilePath, partCount, 1);
+  if (partCount <= 1 || initial.length === 0) {
+    return initial;
+  }
+  const fsMod = loadNodeFsPromises(win);
+  if (!fsMod || typeof fsMod.access !== "function") {
+    return initial;
+  }
+  for (let attempt = 1; attempt <= MAX_EXTERNAL_COLLISION_ATTEMPTS; attempt += 1) {
+    const candidates = deriveExternalPartPaths(chosenFilePath, partCount, attempt);
+    let collision = false;
+    for (const candidate of candidates) {
+      if (await externalFileExists(fsMod, candidate)) {
+        collision = true;
+        break;
+      }
+    }
+    if (!collision) {
+      return candidates;
+    }
+  }
+  throw new Error("Could not allocate collision-free external PNG export paths.");
+}
+
+/** Write PNG bytes to an external filesystem path on desktop using lazy `fs/promises`. */
+export async function writeExternalPngFile(
+  win: Window,
+  filePath: string,
+  data: Uint8Array<ArrayBuffer>,
+  exclusive = false,
+): Promise<void> {
+  if (!Platform.isDesktopApp) {
+    throw new Error("External PNG file saving is only available in the Obsidian desktop app.");
+  }
+  const fsMod = loadNodeFsPromises(win);
+  if (!fsMod?.writeFile) {
+    throw new Error("Desktop filesystem bridge is unavailable.");
+  }
+  if (exclusive) {
+    await fsMod.writeFile(filePath, data, { flag: "wx" });
+  } else {
+    await fsMod.writeFile(filePath, data);
+  }
+}
+
+export const desktopFileSaveBridge: DesktopFileSaveBridge = {
+  pickSavePngPath,
+  allocateExternalPartPaths,
+  writeExternalPngFile,
 };

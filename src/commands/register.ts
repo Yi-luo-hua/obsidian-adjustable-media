@@ -99,11 +99,11 @@ export function registerCommands(plugin: Plugin, exportV1?: ExportApiV1): void {
     },
   });
 
-  registerPrintPreviewCommand(plugin);
+  const pngPreviewBridge = Platform.isDesktopApp && exportV1
+    ? registerExportPngCommand(plugin, exportV1)
+    : undefined;
 
-  if (Platform.isDesktopApp && exportV1) {
-    registerExportPngCommand(plugin, exportV1);
-  }
+  registerPrintPreviewCommand(plugin, pngPreviewBridge);
 }
 
 function writeCommandChange(plugin: Plugin, editor: Editor, file: TFile | null, change: LineChange, finishWrapping = false): void {

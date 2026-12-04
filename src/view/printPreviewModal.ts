@@ -1,28 +1,42 @@
-import { MarkdownView, Modal, type App, type Plugin } from "obsidian";
+import { MarkdownView, Modal, Notice, type App, type Plugin } from "obsidian";
 
+import { cssToPx, planPngParts } from "../desktop/pngTiles.ts";
 import { editorOfInfo } from "../editor/editorInfo.ts";
-import type { StaticExportHandle, StaticExportRequest } from "../export/contract.ts";
+import type { ExportRange, StaticExportHandle, StaticExportRequest } from "../export/contract.ts";
 import {
   DEFAULT_PAPER_PREVIEW_CONFIG,
-  DOWNSCALE_PRESETS,
-  MAX_CUSTOM_WIDTH_PX,
-  MIN_CUSTOM_WIDTH_PX,
-  clampCustomWidthPx,
+  MAX_DOWNSCALE_PERCENT,
+  MIN_DOWNSCALE_PERCENT,
+  PAPER_SIZE_ORDER,
+  clampDownscalePercent,
   computeFitScale,
   computePageGuideOffsets,
   computePaperGeometry,
+  type PaperMarginId,
   type PaperPreviewConfig,
+  type PaperSizeId,
 } from "../export/paperPresets.ts";
+import {
+  MAX_PNG_EXPORT_WIDTH_CSS,
+  MIN_PNG_EXPORT_WIDTH_CSS,
+  PNG_PADDING_PRESETS,
+  PNG_WIDTH_QUICK_PRESETS,
+  clampExportPngWidth,
+  clampPngSheetWidthToWindow,
+  normalizeExportPngState,
+  type ExportPngModalState,
+  type ExportPngSettings,
+} from "../export/pngSettings.ts";
 import { hasExportableContent } from "../export/sourcePlan.ts";
-import { t } from "./messages.ts";
+import { t, type MessageKey } from "./messages.ts";
+import { executeCommand, hasCommand } from "./obsidianInternals.ts";
 import {
   renderPrintPreviewStaticExport,
   type PrintPaginationReport,
 } from "./staticExport.ts";
 
 const HIGHLIGHT_DURATION_MS = 2000;
-const VIEWPORT_HORIZONTAL_GUTTER_PX = 32;
-const FALLBACK_SHEET_PAD_X_PX = 28;
+const NATIVE_EXPORT_PDF_COMMAND_ID = "workspace:export-pdf";
 
 const EMPTY_PAGINATION_REPORT: PrintPaginationReport = {
   totalLayouts: 0,
@@ -32,9 +46,12 @@ const EMPTY_PAGINATION_REPORT: PrintPaginationReport = {
   kept: [],
 };
 
+export type ExportPreviewTab = "pdf" | "png";
+
 /** Immutable read-only snapshot frozen synchronously from the active MarkdownView. */
 export interface PrintPreviewSnapshot {
   readonly source: string;
+  readonly range?: ExportRange;
   readonly sourcePath: string;
   readonly cssClasses: readonly string[];
   readonly isRtl: boolean;
@@ -48,9 +65,82 @@ export type PrintPreviewRenderer = (
 ) => StaticExportHandle;
 
 export interface PrintPreviewModalOptions {
+  readonly initialTab?: ExportPreviewTab;
   readonly initialConfig?: Partial<PaperPreviewConfig>;
+  readonly initialPngState?: Partial<ExportPngModalState>;
   readonly renderPreview?: PrintPreviewRenderer;
+  readonly onExportPng?: (settings: ExportPngSettings, state: ExportPngModalState) => void;
+  readonly onExportPdf?: () => void;
+  readonly onConfigChange?: (config: PaperPreviewConfig) => void;
+  readonly onPngStateChange?: (state: ExportPngModalState) => void;
   readonly onClose?: () => void;
+}
+
+export interface RegisterPrintPreviewOptions {
+  readonly renderPreview?: PrintPreviewRenderer;
+  readonly createPngExportHandler?: (
+    view: MarkdownView,
+  ) => ((settings: ExportPngSettings, state: ExportPngModalState) => void) | undefined;
+  readonly getInitialPngState?: () => Partial<ExportPngModalState> | undefined;
+  readonly onPngStateChange?: (state: ExportPngModalState) => void;
+}
+
+let activeSharedModal: PrintPreviewModal | null = null;
+let lastSessionPaperConfig: PaperPreviewConfig = { ...DEFAULT_PAPER_PREVIEW_CONFIG };
+
+/** Closes any currently open shared export/print preview modal. */
+export function closeActiveExportPreviewModal(): void {
+  const modal = activeSharedModal;
+  activeSharedModal = null;
+  modal?.close();
+}
+
+/**
+ * Ensures the previewed note's leaf is active and invokes Obsidian's native Export to PDF dialog,
+ * notifying the user if the command cannot run.
+ */
+export function openNativePdfExportForView(app: App, view: MarkdownView): boolean {
+  const activeView = app.workspace.getActiveViewOfType?.(MarkdownView);
+  if (activeView !== view && typeof app.workspace.getLeavesOfType === "function") {
+    const targetLeaf = app.workspace.getLeavesOfType("markdown").find((leaf) => leaf.view === view);
+    if (targetLeaf) {
+      app.workspace.setActiveLeaf(targetLeaf, { focus: true });
+    }
+  }
+  const ok = executeCommand(app, NATIVE_EXPORT_PDF_COMMAND_ID);
+  if (!ok) {
+    new Notice(t("exportPreviewPdfHandoffFailed"));
+  }
+  return ok;
+}
+
+/**
+ * Opens a shared export/print preview modal, closing any previous preview modal first and
+ * preserving the session's paper settings across openings.
+ */
+export function openSharedExportPreviewModal(
+  app: App,
+  snapshot: PrintPreviewSnapshot,
+  options: PrintPreviewModalOptions = {},
+): PrintPreviewModal {
+  closeActiveExportPreviewModal();
+  const modal = new PrintPreviewModal(app, snapshot, {
+    ...options,
+    initialConfig: options.initialConfig ?? lastSessionPaperConfig,
+    onConfigChange: (config) => {
+      lastSessionPaperConfig = { ...config };
+      options.onConfigChange?.(config);
+    },
+    onClose: () => {
+      if (activeSharedModal === modal) {
+        activeSharedModal = null;
+      }
+      options.onClose?.();
+    },
+  });
+  activeSharedModal = modal;
+  modal.open();
+  return modal;
 }
 
 /** Extract normalized frontmatter `cssclasses` / legacy `cssclass` tokens in order without duplicates. */
@@ -88,6 +178,28 @@ function isAbortError(error: unknown): boolean {
     return true;
   }
   return typeof error === "object" && error !== null && (error as { name?: unknown }).name === "AbortError";
+}
+
+function paperLabelKey(paper: PaperSizeId): MessageKey {
+  if (paper === "a3") return "printPreviewPaperA3";
+  if (paper === "a5") return "printPreviewPaperA5";
+  if (paper === "legal") return "printPreviewPaperLegal";
+  if (paper === "letter") return "printPreviewPaperLetter";
+  if (paper === "tabloid") return "printPreviewPaperTabloid";
+  return "printPreviewPaperA4";
+}
+
+function marginLabelKey(margin: PaperMarginId): MessageKey {
+  if (margin === "small") return "printPreviewMarginSmall";
+  if (margin === "none") return "printPreviewMarginNone";
+  return "printPreviewMarginDefault";
+}
+
+function paddingLabelKey(padCss: number): MessageKey {
+  if (padCss === 0) return "exportPngPadding0";
+  if (padCss === 16) return "exportPngPadding16";
+  if (padCss === 48) return "exportPngPadding48";
+  return "exportPngPadding32";
 }
 
 /**
@@ -139,18 +251,27 @@ export function capturePrintPreviewSnapshot(app: App, view: MarkdownView): Print
 }
 
 /**
- * Read-only print-width reference preview modal. Reuses the paged static export core and
- * pagination classifier at exact paper CSS widths without modifying any vault note.
+ * Unified read-only export preview modal. Renders realistic fixed-paper PDF pagination previews
+ * (aligned with Obsidian's native Export to PDF options) and desktop continuous PNG live previews
+ * with direct PNG export.
  */
 export class PrintPreviewModal extends Modal {
   private readonly snapshot: PrintPreviewSnapshot;
   private readonly renderPreviewFn: PrintPreviewRenderer;
+  private readonly onExportPngCallback?: (settings: ExportPngSettings, state: ExportPngModalState) => void;
+  private readonly onExportPdfCallback?: () => void;
+  private readonly onConfigChangeCallback?: (config: PaperPreviewConfig) => void;
+  private readonly onPngStateChangeCallback?: (state: ExportPngModalState) => void;
   private readonly onCloseCallback?: () => void;
+  private readonly hasPngTab: boolean;
+  private readonly hasPdfExport: boolean;
 
+  private activeTab: ExportPreviewTab;
   private config: PaperPreviewConfig;
-  private showGuides = true;
+  private pngState: ExportPngModalState;
 
   private closed = false;
+  private actionTriggered = false;
   private isMeasuring = false;
   private renderGeneration = 0;
   private activeHandle: StaticExportHandle | null = null;
@@ -163,22 +284,30 @@ export class PrintPreviewModal extends Modal {
   private lastUnscaledSheetWidth = 0;
   private lastUnscaledSheetHeight = 0;
 
+  private pdfTabBtnEl: HTMLButtonElement | null = null;
+  private pngTabBtnEl: HTMLButtonElement | null = null;
+  private primaryActionBtnEl: HTMLButtonElement | null = null;
+
+  private pdfToolbarEl: HTMLElement | null = null;
   private paperSelectEl: HTMLSelectElement | null = null;
-  private customWidthWrapEl: HTMLElement | null = null;
-  private customWidthInputEl: HTMLInputElement | null = null;
   private portraitBtnEl: HTMLButtonElement | null = null;
   private landscapeBtnEl: HTMLButtonElement | null = null;
   private marginSelectEl: HTMLSelectElement | null = null;
-  private scaleSelectEl: HTMLSelectElement | null = null;
-  private guidesCheckboxEl: HTMLInputElement | null = null;
-  private widthBadgeEl: HTMLElement | null = null;
-  private zoomBadgeEl: HTMLElement | null = null;
+  private scaleInputEl: HTMLInputElement | null = null;
+  private scaleValueEl: HTMLElement | null = null;
+
+  private pngToolbarEl: HTMLElement | null = null;
+  private pngPresetBtns: Array<{ width: number; el: HTMLButtonElement }> = [];
+  private pngWidthInputEl: HTMLInputElement | null = null;
+  private pngPadSelectEl: HTMLSelectElement | null = null;
+  private pngDestSelectEl: HTMLSelectElement | null = null;
 
   private summaryEl: HTMLElement | null = null;
   private viewportEl: HTMLElement | null = null;
   private stageEl: HTMLElement | null = null;
   private zoomWrapEl: HTMLElement | null = null;
   private sheetEl: HTMLElement | null = null;
+  private scaleBoxEl: HTMLElement | null = null;
   private contentHostEl: HTMLElement | null = null;
   private guidesEl: HTMLElement | null = null;
 
@@ -186,22 +315,40 @@ export class PrintPreviewModal extends Modal {
     super(app);
     this.snapshot = snapshot;
     this.renderPreviewFn = options.renderPreview ?? renderPrintPreviewStaticExport;
+    this.onExportPngCallback = options.onExportPng;
+    this.onExportPdfCallback = options.onExportPdf;
+    this.onConfigChangeCallback = options.onConfigChange;
+    this.onPngStateChangeCallback = options.onPngStateChange;
     this.onCloseCallback = options.onClose;
+    this.hasPngTab = typeof options.onExportPng === "function";
+    this.hasPdfExport = typeof options.onExportPdf === "function";
+    this.activeTab = options.initialTab === "png" && this.hasPngTab ? "png" : "pdf";
     this.config = {
       ...DEFAULT_PAPER_PREVIEW_CONFIG,
       ...options.initialConfig,
+      downscalePercent: clampDownscalePercent(
+        options.initialConfig?.downscalePercent ?? DEFAULT_PAPER_PREVIEW_CONFIG.downscalePercent,
+      ),
     };
+    this.pngState = normalizeExportPngState(options.initialPngState);
   }
 
   override onOpen(): void {
     this.closed = false;
+    this.actionTriggered = false;
     this.modalEl.addClass("vml-print-preview-modal");
-    this.titleEl.setText(t("printPreviewTitle", { title: this.snapshot.title }));
+    this.updateTitle();
     this.contentEl.empty();
     this.contentEl.addClass("vml-print-preview__body");
 
-    this.buildToolbar();
-    this.summaryEl = this.contentEl.createDiv({ cls: "vml-print-preview__summary" });
+    if (this.hasPngTab || this.hasPdfExport) {
+      this.buildTopBar();
+    }
+    this.buildPdfToolbar();
+    if (this.hasPngTab) {
+      this.buildPngToolbar();
+    }
+    this.summaryEl = this.contentEl.createDiv({ cls: "vml-print-preview__summary vml-print-preview--hidden" });
     this.buildViewport();
     this.syncControls();
     this.attachResizeObserver();
@@ -230,57 +377,87 @@ export class PrintPreviewModal extends Modal {
     return typeof activeWindow !== "undefined" ? (activeWindow as Window & typeof window) : null;
   }
 
-  private buildToolbar(): void {
-    const toolbar = this.contentEl.createDiv({ cls: "vml-print-preview__toolbar" });
+  private previewScaleFactor(): number {
+    const raw = this.hostWindow()?.devicePixelRatio;
+    return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : 1;
+  }
 
-    // Paper preset
+  private effectivePngWidthCss(): number {
+    const winWidth = this.hostWindow()?.innerWidth ?? 0;
+    return clampPngSheetWidthToWindow(this.pngState.widthPx, winWidth);
+  }
+
+  private updateTitle(): void {
+    if (this.hasPngTab) {
+      const key: MessageKey = this.activeTab === "png" && this.snapshot.range
+        ? "exportPreviewTitleSelection"
+        : "exportPreviewTitle";
+      this.titleEl.setText(t(key, { title: this.snapshot.title }));
+      return;
+    }
+    this.titleEl.setText(t("printPreviewTitle", { title: this.snapshot.title }));
+  }
+
+  private buildTopBar(): void {
+    const topBar = this.contentEl.createDiv({ cls: "vml-print-preview__topbar" });
+
+    if (this.hasPngTab) {
+      const switcher = topBar.createDiv({
+        cls: "vml-print-preview__mode-switch",
+        attr: { role: "tablist" },
+      });
+      const pdfBtn = switcher.createEl("button", {
+        cls: "vml-print-preview__mode-btn",
+        text: t("exportPreviewTabPdf"),
+        attr: { type: "button", role: "tab", "aria-selected": "true" },
+      });
+      const pngBtn = switcher.createEl("button", {
+        cls: "vml-print-preview__mode-btn",
+        text: t("exportPreviewTabPng"),
+        attr: { type: "button", role: "tab", "aria-selected": "false" },
+      });
+      pdfBtn.addEventListener("click", () => this.switchTab("pdf"));
+      pngBtn.addEventListener("click", () => this.switchTab("png"));
+      this.pdfTabBtnEl = pdfBtn;
+      this.pngTabBtnEl = pngBtn;
+    }
+
+    const actionWrap = topBar.createDiv({ cls: "vml-print-preview__actions" });
+    const actionBtn = actionWrap.createEl("button", {
+      cls: "mod-cta vml-print-preview__action-btn",
+      attr: { type: "button" },
+    });
+    actionBtn.addEventListener("click", () => {
+      if (this.activeTab === "png") {
+        this.triggerPngExport();
+      } else {
+        this.triggerPdfExport();
+      }
+    });
+    this.primaryActionBtnEl = actionBtn;
+  }
+
+  private buildPdfToolbar(): void {
+    const toolbar = this.contentEl.createDiv({ cls: "vml-print-preview__toolbar vml-print-preview__toolbar--pdf" });
+    this.pdfToolbarEl = toolbar;
+
+    // Paper preset (matches Obsidian native Export to PDF sizes)
     const paperControl = toolbar.createDiv({ cls: "vml-print-preview__control" });
     paperControl.createSpan({ cls: "vml-print-preview__label", text: t("printPreviewPaper") });
     const paperSelect = paperControl.createEl("select", {
       cls: "dropdown vml-print-preview__select",
       attr: { "aria-label": t("printPreviewPaper") },
     });
-    paperSelect.createEl("option", { value: "a4", text: t("printPreviewPaperA4") });
-    paperSelect.createEl("option", { value: "letter", text: t("printPreviewPaperLetter") });
-    paperSelect.createEl("option", { value: "custom", text: t("printPreviewPaperCustom") });
+    for (const id of PAPER_SIZE_ORDER) {
+      paperSelect.createEl("option", { value: id, text: t(paperLabelKey(id)) });
+    }
     paperSelect.addEventListener("change", () => {
       const value = paperSelect.value;
-      if (value === "a4" || value === "letter" || value === "custom") {
-        this.updateConfig({ paper: value });
+      if (PAPER_SIZE_ORDER.includes(value as PaperSizeId)) {
+        this.updateConfig({ paper: value as PaperSizeId });
       }
     });
     this.paperSelectEl = paperSelect;
-
-    // Custom printable width input (shown only when paper === "custom")
-    const customWrap = toolbar.createDiv({ cls: "vml-print-preview__control vml-print-preview__custom-width" });
-    customWrap.createSpan({ cls: "vml-print-preview__label", text: t("printPreviewCustomWidth") });
-    const customInput = customWrap.createEl("input", {
-      cls: "vml-print-preview__number-input",
-      attr: {
-        type: "number",
-        min: String(MIN_CUSTOM_WIDTH_PX),
-        max: String(MAX_CUSTOM_WIDTH_PX),
-        step: "10",
-        "aria-label": t("printPreviewCustomWidth"),
-      },
-    });
-    const commitCustomWidth = (): void => {
-      const parsed = Number(customInput.value);
-      const clamped = Math.round(clampCustomWidthPx(parsed));
-      customInput.value = String(clamped);
-      if (clamped !== this.config.customWidthPx) {
-        this.updateConfig({ customWidthPx: clamped });
-      }
-    };
-    customInput.addEventListener("change", commitCustomWidth);
-    customInput.addEventListener("keydown", (event: KeyboardEvent) => {
-      if (event.key === "Enter") {
-        event.preventDefault();
-        commitCustomWidth();
-      }
-    });
-    this.customWidthWrapEl = customWrap;
-    this.customWidthInputEl = customInput;
 
     // Orientation segmented toggle
     const orientControl = toolbar.createDiv({
@@ -302,7 +479,7 @@ export class PrintPreviewModal extends Modal {
     this.portraitBtnEl = portraitBtn;
     this.landscapeBtnEl = landscapeBtn;
 
-    // Margin preset
+    // Margin preset (exact 3 Obsidian native options: default / small / none)
     const marginControl = toolbar.createDiv({ cls: "vml-print-preview__control" });
     marginControl.createSpan({ cls: "vml-print-preview__label", text: t("printPreviewMargin") });
     const marginSelect = marginControl.createEl("select", {
@@ -310,65 +487,137 @@ export class PrintPreviewModal extends Modal {
       attr: { "aria-label": t("printPreviewMargin") },
     });
     marginSelect.createEl("option", { value: "default", text: t("printPreviewMarginDefault") });
+    marginSelect.createEl("option", { value: "small", text: t("printPreviewMarginSmall") });
     marginSelect.createEl("option", { value: "none", text: t("printPreviewMarginNone") });
-    marginSelect.createEl("option", { value: "narrow", text: t("printPreviewMarginNarrow") });
-    marginSelect.createEl("option", { value: "wide", text: t("printPreviewMarginWide") });
     marginSelect.addEventListener("change", () => {
       const value = marginSelect.value;
-      if (value === "default" || value === "none" || value === "narrow" || value === "wide") {
+      if (value === "default" || value === "small" || value === "none") {
         this.updateConfig({ margin: value });
       }
     });
     this.marginSelectEl = marginSelect;
 
-    // Scale preset
-    const scaleControl = toolbar.createDiv({ cls: "vml-print-preview__control" });
+    // Scale slider (matches Obsidian native 10-100%, step 1; commits on release to avoid thrashing)
+    const scaleControl = toolbar.createDiv({ cls: "vml-print-preview__control vml-print-preview__scale-control" });
     scaleControl.createSpan({ cls: "vml-print-preview__label", text: t("printPreviewScale") });
-    const scaleSelect = scaleControl.createEl("select", {
-      cls: "dropdown vml-print-preview__select",
-      attr: { "aria-label": t("printPreviewScale") },
+    const scaleValue = scaleControl.createSpan({
+      cls: "vml-print-preview__scale-value",
+      text: `${this.config.downscalePercent}%`,
     });
-    for (const pct of DOWNSCALE_PRESETS) {
-      scaleSelect.createEl("option", { value: String(pct), text: `${pct}%` });
+    const scaleInput = scaleControl.createEl("input", {
+      cls: "slider vml-print-preview__scale-slider",
+      attr: {
+        type: "range",
+        min: String(MIN_DOWNSCALE_PERCENT),
+        max: String(MAX_DOWNSCALE_PERCENT),
+        step: "1",
+        "aria-label": t("printPreviewScale"),
+      },
+    });
+    scaleInput.addEventListener("input", () => {
+      const pct = clampDownscalePercent(Number(scaleInput.value));
+      this.syncScaleSliderFill(pct);
+      scaleValue.setText(`${pct}%`);
+    });
+    scaleInput.addEventListener("change", () => {
+      const pct = clampDownscalePercent(Number(scaleInput.value));
+      this.syncScaleSliderFill(pct);
+      scaleValue.setText(`${pct}%`);
+      this.updateConfig({ downscalePercent: pct });
+    });
+    this.scaleInputEl = scaleInput;
+    this.scaleValueEl = scaleValue;
+  }
+
+  private buildPngToolbar(): void {
+    const toolbar = this.contentEl.createDiv({ cls: "vml-print-preview__toolbar vml-print-preview__toolbar--png" });
+    this.pngToolbarEl = toolbar;
+    this.pngPresetBtns = [];
+
+    // Combined width control: quick preset chips (640 / 800 / 1080) + editable numeric width (320-1600)
+    const widthControl = toolbar.createDiv({ cls: "vml-print-preview__control" });
+    widthControl.createSpan({ cls: "vml-print-preview__label", text: t("exportPngWidth") });
+    const presetGroup = widthControl.createDiv({
+      cls: "vml-print-preview__width-presets",
+      attr: { role: "group", "aria-label": t("exportPngWidth") },
+    });
+    for (const preset of PNG_WIDTH_QUICK_PRESETS) {
+      const btn = presetGroup.createEl("button", {
+        cls: "vml-print-preview__preset-btn",
+        text: String(preset),
+        attr: { type: "button", "aria-pressed": "false" },
+      });
+      btn.addEventListener("click", () => {
+        this.updatePngState({ widthPx: preset }, true);
+      });
+      this.pngPresetBtns.push({ width: preset, el: btn });
     }
-    scaleSelect.addEventListener("change", () => {
-      const value = Number(scaleSelect.value);
-      if (Number.isFinite(value)) {
-        this.updateConfig({ downscalePercent: value });
+    const widthInput = widthControl.createEl("input", {
+      cls: "vml-print-preview__number-input vml-print-preview__png-width-input",
+      attr: {
+        type: "number",
+        min: String(MIN_PNG_EXPORT_WIDTH_CSS),
+        max: String(MAX_PNG_EXPORT_WIDTH_CSS),
+        step: "20",
+        "aria-label": t("exportPngWidth"),
+      },
+    });
+    const commitWidth = (): void => {
+      const trimmed = widthInput.value.trim();
+      if (!trimmed) {
+        widthInput.value = String(this.pngState.widthPx);
+        return;
+      }
+      const clamped = clampExportPngWidth(Number(trimmed));
+      widthInput.value = String(clamped);
+      if (clamped !== this.pngState.widthPx) {
+        this.updatePngState({ widthPx: clamped }, true);
+      }
+    };
+    widthInput.addEventListener("change", commitWidth);
+    widthInput.addEventListener("keydown", (event: KeyboardEvent) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        commitWidth();
       }
     });
-    this.scaleSelectEl = scaleSelect;
+    widthControl.createSpan({ cls: "vml-print-preview__unit", text: "px" });
+    this.pngWidthInputEl = widthInput;
 
-    // Approximate page guides toggle
-    const guidesLabel = toolbar.createEl("label", {
-      cls: "vml-print-preview__control vml-print-preview__toggle",
-      attr: { title: t("printPreviewGuidesHint") },
+    // Padding preset (ascending: 0 / 16 / 32 / 48)
+    const padControl = toolbar.createDiv({ cls: "vml-print-preview__control" });
+    padControl.createSpan({ cls: "vml-print-preview__label", text: t("exportPngPadding") });
+    const padSelect = padControl.createEl("select", {
+      cls: "dropdown vml-print-preview__select",
+      attr: { "aria-label": t("exportPngPadding") },
     });
-    const guidesCheckbox = guidesLabel.createEl("input", {
-      cls: "vml-print-preview__checkbox",
-      attr: { type: "checkbox" },
-    });
-    guidesCheckbox.checked = this.showGuides;
-    guidesLabel.createSpan({ cls: "vml-print-preview__label", text: t("printPreviewGuides") });
-    guidesCheckbox.addEventListener("change", () => {
-      this.showGuides = guidesCheckbox.checked;
-      this.guidesEl?.toggleClass("vml-print-preview--hidden", !this.showGuides);
-      if (this.showGuides) {
-        const geometry = computePaperGeometry(this.config);
-        this.renderPageGuides(this.lastUnscaledContentHeight, geometry.printableHeightPx);
+    for (const pad of PNG_PADDING_PRESETS) {
+      padSelect.createEl("option", { value: String(pad), text: t(paddingLabelKey(pad)) });
+    }
+    padSelect.addEventListener("change", () => {
+      const parsed = Number(padSelect.value);
+      if (Number.isFinite(parsed) && parsed >= 0) {
+        this.updatePngState({ padCss: parsed }, true);
       }
     });
-    this.guidesCheckboxEl = guidesCheckbox;
+    this.pngPadSelectEl = padSelect;
 
-    // Printable width readout + fit-zoom indicator
-    const readout = toolbar.createDiv({ cls: "vml-print-preview__readout" });
-    this.widthBadgeEl = readout.createSpan({
-      cls: "vml-print-preview__width-badge",
-      attr: { title: t("printPreviewWidthTooltip") },
+    // Save destination (changing destination does not re-render preview)
+    const destControl = toolbar.createDiv({ cls: "vml-print-preview__control" });
+    destControl.createSpan({ cls: "vml-print-preview__label", text: t("exportPngDestination") });
+    const destSelect = destControl.createEl("select", {
+      cls: "dropdown vml-print-preview__select",
+      attr: { "aria-label": t("exportPngDestination") },
     });
-    this.zoomBadgeEl = readout.createSpan({
-      cls: "vml-print-preview__zoom-badge vml-print-preview--hidden",
+    destSelect.createEl("option", { value: "dialog", text: t("exportPreviewDestShortDialog") });
+    destSelect.createEl("option", { value: "vault", text: t("exportPreviewDestShortVault") });
+    destSelect.addEventListener("change", () => {
+      const value = destSelect.value;
+      if (value === "dialog" || value === "vault") {
+        this.updatePngState({ destination: value }, false);
+      }
     });
+    this.pngDestSelectEl = destSelect;
   }
 
   private buildViewport(): void {
@@ -387,12 +636,12 @@ export class PrintPreviewModal extends Modal {
       this.sheetEl.setAttribute("dir", "rtl");
     }
 
-    this.contentHostEl = this.sheetEl.createDiv({ cls: "vml-print-preview__content-host" });
-    this.guidesEl = this.contentHostEl.createDiv({
-      cls: "vml-print-preview__guides",
+    this.scaleBoxEl = this.sheetEl.createDiv({ cls: "vml-print-preview__scale-box" });
+    this.contentHostEl = this.scaleBoxEl.createDiv({ cls: "vml-print-preview__content-host" });
+    this.guidesEl = this.scaleBoxEl.createDiv({
+      cls: "vml-print-preview__guides vml-print-preview--hidden",
       attr: { "aria-hidden": "true" },
     });
-    this.guidesEl.toggleClass("vml-print-preview--hidden", !this.showGuides);
   }
 
   private attachResizeObserver(): void {
@@ -416,38 +665,91 @@ export class PrintPreviewModal extends Modal {
     }
   }
 
+  private switchTab(tab: ExportPreviewTab): void {
+    if (tab === "png" && !this.hasPngTab) {
+      return;
+    }
+    if (tab === this.activeTab) {
+      return;
+    }
+    this.activeTab = tab;
+    this.updateTitle();
+    this.syncControls();
+    this.renderPreview();
+  }
+
   private updateConfig(patch: Partial<PaperPreviewConfig>): void {
     const next: PaperPreviewConfig = {
       paper: patch.paper ?? this.config.paper,
       orientation: patch.orientation ?? this.config.orientation,
       margin: patch.margin ?? this.config.margin,
-      downscalePercent: patch.downscalePercent ?? this.config.downscalePercent,
-      customWidthPx: patch.customWidthPx ?? this.config.customWidthPx,
+      downscalePercent: clampDownscalePercent(patch.downscalePercent ?? this.config.downscalePercent),
     };
     if (
       next.paper === this.config.paper
       && next.orientation === this.config.orientation
       && next.margin === this.config.margin
       && next.downscalePercent === this.config.downscalePercent
-      && next.customWidthPx === this.config.customWidthPx
     ) {
       return;
     }
     this.config = next;
+    this.onConfigChangeCallback?.({ ...this.config });
     this.syncControls();
-    this.renderPreview();
+    if (this.activeTab === "pdf") {
+      this.renderPreview();
+    }
+  }
+
+  private updatePngState(patch: Partial<ExportPngModalState>, rerender: boolean): void {
+    const next: ExportPngModalState = {
+      widthPx: patch.widthPx !== undefined ? clampExportPngWidth(patch.widthPx) : this.pngState.widthPx,
+      padCss: patch.padCss ?? this.pngState.padCss,
+      destination: patch.destination ?? this.pngState.destination,
+    };
+    if (
+      next.widthPx === this.pngState.widthPx
+      && next.padCss === this.pngState.padCss
+      && next.destination === this.pngState.destination
+    ) {
+      return;
+    }
+    this.pngState = next;
+    this.onPngStateChangeCallback?.({ ...this.pngState });
+    this.syncControls();
+    if (rerender && this.activeTab === "png") {
+      this.renderPreview();
+    }
   }
 
   private syncControls(): void {
-    const isCustom = this.config.paper === "custom";
+    const isPdf = this.activeTab === "pdf";
+
+    if (this.pdfTabBtnEl && this.pngTabBtnEl) {
+      this.pdfTabBtnEl.toggleClass("is-active", isPdf);
+      this.pdfTabBtnEl.setAttribute("aria-selected", isPdf ? "true" : "false");
+      this.pngTabBtnEl.toggleClass("is-active", !isPdf);
+      this.pngTabBtnEl.setAttribute("aria-selected", !isPdf ? "true" : "false");
+    }
+
+    if (this.primaryActionBtnEl) {
+      if (isPdf) {
+        this.primaryActionBtnEl.toggleClass("vml-print-preview--hidden", !this.hasPdfExport);
+        this.primaryActionBtnEl.setText(t("exportPreviewActionPdf"));
+        this.primaryActionBtnEl.disabled = false;
+      } else {
+        this.primaryActionBtnEl.toggleClass("vml-print-preview--hidden", !this.hasPngTab);
+        this.primaryActionBtnEl.setText(t("exportPreviewActionPng"));
+        this.primaryActionBtnEl.disabled = !hasExportableContent(this.snapshot.source, this.snapshot.range);
+      }
+    }
+
+    this.pdfToolbarEl?.toggleClass("vml-print-preview--hidden", !isPdf);
+    this.pngToolbarEl?.toggleClass("vml-print-preview--hidden", isPdf);
+
+    // PDF controls
     if (this.paperSelectEl) {
       this.paperSelectEl.value = this.config.paper;
-    }
-    if (this.customWidthWrapEl) {
-      this.customWidthWrapEl.toggleClass("vml-print-preview--hidden", !isCustom);
-    }
-    if (this.customWidthInputEl) {
-      this.customWidthInputEl.value = String(Math.round(clampCustomWidthPx(this.config.customWidthPx)));
     }
     if (this.portraitBtnEl && this.landscapeBtnEl) {
       const portrait = this.config.orientation === "portrait";
@@ -458,15 +760,66 @@ export class PrintPreviewModal extends Modal {
     }
     if (this.marginSelectEl) {
       this.marginSelectEl.value = this.config.margin;
-      this.marginSelectEl.disabled = isCustom;
     }
-    if (this.scaleSelectEl) {
-      this.scaleSelectEl.value = String(this.config.downscalePercent);
-      this.scaleSelectEl.disabled = isCustom;
+    if (this.scaleInputEl) {
+      this.scaleInputEl.value = String(this.config.downscalePercent);
+      this.syncScaleSliderFill(this.config.downscalePercent);
     }
-    if (this.guidesCheckboxEl) {
-      this.guidesCheckboxEl.checked = this.showGuides;
+    if (this.scaleValueEl) {
+      this.scaleValueEl.setText(`${this.config.downscalePercent}%`);
     }
+
+    // PNG controls
+    for (const preset of this.pngPresetBtns) {
+      const active = this.pngState.widthPx === preset.width;
+      preset.el.toggleClass("is-active", active);
+      preset.el.setAttribute("aria-pressed", active ? "true" : "false");
+    }
+    if (this.pngWidthInputEl) {
+      this.pngWidthInputEl.value = String(this.pngState.widthPx);
+    }
+    if (this.pngPadSelectEl) {
+      this.pngPadSelectEl.value = String(this.pngState.padCss);
+    }
+    if (this.pngDestSelectEl) {
+      this.pngDestSelectEl.value = this.pngState.destination;
+    }
+  }
+
+  private syncScaleSliderFill(percent: number): void {
+    if (!this.scaleInputEl) {
+      return;
+    }
+    const span = MAX_DOWNSCALE_PERCENT - MIN_DOWNSCALE_PERCENT;
+    const ratio = span > 0 ? Math.max(0, Math.min(1, (percent - MIN_DOWNSCALE_PERCENT) / span)) : 1;
+    this.scaleInputEl.setCssProps({ "--slider-fill-ratio": String(ratio) });
+  }
+
+  private triggerPngExport(): void {
+    if (this.actionTriggered || !this.onExportPngCallback) {
+      return;
+    }
+    if (!hasExportableContent(this.snapshot.source, this.snapshot.range)) {
+      return;
+    }
+    this.actionTriggered = true;
+    const stateSnapshot: ExportPngModalState = { ...this.pngState };
+    const settings: ExportPngSettings = {
+      sheetWidthCss: stateSnapshot.widthPx,
+      padCss: stateSnapshot.padCss,
+      destination: stateSnapshot.destination,
+    };
+    this.close();
+    this.onExportPngCallback(settings, stateSnapshot);
+  }
+
+  private triggerPdfExport(): void {
+    if (this.actionTriggered || !this.onExportPdfCallback) {
+      return;
+    }
+    this.actionTriggered = true;
+    this.close();
+    this.onExportPdfCallback();
   }
 
   private disposeActiveRender(): void {
@@ -478,19 +831,13 @@ export class PrintPreviewModal extends Modal {
     this.activeHandle = null;
     handle?.dispose();
 
-    // Remove any remaining rendered static content while keeping the guide overlay intact.
-    if (this.contentHostEl) {
-      for (const child of Array.from(this.contentHostEl.children)) {
-        if (child !== this.guidesEl) {
-          child.remove();
-        }
-      }
-    }
+    this.contentHostEl?.empty();
     this.guidesEl?.empty();
+    this.guidesEl?.addClass("vml-print-preview--hidden");
   }
 
   private renderPreview(): void {
-    if (this.closed || !this.sheetEl || !this.contentHostEl || !this.zoomWrapEl) {
+    if (this.closed || !this.sheetEl || !this.scaleBoxEl || !this.contentHostEl || !this.zoomWrapEl) {
       return;
     }
 
@@ -498,19 +845,38 @@ export class PrintPreviewModal extends Modal {
     this.clearHighlight();
     this.disposeActiveRender();
 
-    const geometry = computePaperGeometry(this.config);
-    const widthRounded = Math.round(geometry.printableWidthPx);
-    this.widthBadgeEl?.setText(t("printPreviewWidthReadout", { width: String(widthRounded) }));
+    if (this.activeTab === "png") {
+      this.renderPngPreview(generation);
+      return;
+    }
+    this.renderPdfPreview(generation);
+  }
 
-    // Apply exact target printable width & simulated page height before measurement/render.
-    const widthCss = `${Number(geometry.printableWidthPx.toFixed(2))}px`;
+  private renderPdfPreview(generation: number): void {
+    if (!this.sheetEl || !this.scaleBoxEl || !this.contentHostEl || !this.zoomWrapEl) {
+      return;
+    }
+    this.sheetEl.addClass("vml-print-preview__sheet--pdf");
+    this.sheetEl.removeClass("vml-print-preview__sheet--png");
+
+    const geometry = computePaperGeometry(this.config);
+    const paperWidthCss = `${Number(geometry.paperWidthPx.toFixed(2))}px`;
+    const marginCss = `${Number(geometry.marginPx.toFixed(2))}px`;
+    const printableWidthCss = `${Number(geometry.printableWidthPx.toFixed(2))}px`;
     const pageHeightCss = `${Number(geometry.printableHeightPx.toFixed(2))}px`;
+
+    // Fixed physical paper outer width + real margins; inner content lays out at printableWidthPx then scales by scaleFactor.
     this.sheetEl.setCssProps({
-      "--vml-preview-width": widthCss,
+      "--vml-preview-paper-width": paperWidthCss,
+      "--vml-preview-pad-x": marginCss,
+      "--vml-preview-pad-y": marginCss,
+      "--vml-preview-width": printableWidthCss,
       "--vml-preview-page-height": pageHeightCss,
+      "--vml-preview-content-scale": String(geometry.scaleFactor),
     });
+    this.scaleBoxEl.setCssProps({ "--vml-preview-scaled-height": "" });
     this.contentHostEl.setCssProps({
-      "--vml-preview-width": widthCss,
+      "--vml-preview-width": printableWidthCss,
       "--vml-preview-page-height": pageHeightCss,
     });
 
@@ -518,15 +884,15 @@ export class PrintPreviewModal extends Modal {
       this.isMeasuring = false;
       this.zoomWrapEl.removeClass("vml-print-preview--measuring");
       this.lastUnscaledContentHeight = 0;
-      this.lastUnscaledSheetHeight = 0;
-      this.lastUnscaledSheetWidth = geometry.printableWidthPx + 2 * FALLBACK_SHEET_PAD_X_PX;
+      this.lastUnscaledSheetWidth = geometry.paperWidthPx;
+      this.lastUnscaledSheetHeight = Math.ceil(2 * geometry.marginPx);
       this.renderStatusSummary(t("printPreviewEmpty"));
       this.updatePresentationZoom();
       return;
     }
 
     this.renderStatusSummary(t("printPreviewRendering"));
-    // Keep zoom wrap unscaled (`transform: none`) during layout & pagination measurement.
+    // Keep zoom & content-scale disabled during unscaled layout & pagination measurement.
     this.isMeasuring = true;
     this.zoomWrapEl.addClass("vml-print-preview--measuring");
 
@@ -558,10 +924,10 @@ export class PrintPreviewModal extends Modal {
           handle.dispose();
           return;
         }
-        this.captureUnscaledMeasurements(geometry.printableWidthPx);
+        this.applyPdfMeasurements(geometry);
         this.isMeasuring = false;
         this.zoomWrapEl?.removeClass("vml-print-preview--measuring");
-        this.renderPageGuides(this.lastUnscaledContentHeight, geometry.printableHeightPx);
+        this.renderPdfPageGuides(this.lastUnscaledContentHeight, geometry);
         this.renderDowngradeSummary(capturedReport ?? EMPTY_PAGINATION_REPORT);
         this.updatePresentationZoom();
       },
@@ -581,63 +947,192 @@ export class PrintPreviewModal extends Modal {
     );
   }
 
-  private captureUnscaledMeasurements(printableWidthPx: number): void {
+  private renderPngPreview(generation: number): void {
+    if (!this.sheetEl || !this.scaleBoxEl || !this.contentHostEl || !this.zoomWrapEl) {
+      return;
+    }
+    this.sheetEl.addClass("vml-print-preview__sheet--png");
+    this.sheetEl.removeClass("vml-print-preview__sheet--pdf");
+
+    const sheetWidthCss = this.effectivePngWidthCss();
+    const padCss = this.pngState.padCss;
+    const innerWidthCss = Math.max(0, sheetWidthCss - 2 * padCss);
+
+    this.sheetEl.setCssProps({
+      "--vml-preview-paper-width": `${sheetWidthCss}px`,
+      "--vml-preview-width": `${sheetWidthCss}px`,
+      "--vml-preview-pad-x": `${padCss}px`,
+      "--vml-preview-pad-y": `${padCss}px`,
+      "--vml-preview-page-height": "",
+      "--vml-preview-content-scale": "1",
+    });
+    this.scaleBoxEl.setCssProps({ "--vml-preview-scaled-height": "" });
+    this.contentHostEl.setCssProps({
+      "--vml-preview-width": `${innerWidthCss}px`,
+      "--vml-preview-page-height": "",
+    });
+
+    if (!hasExportableContent(this.snapshot.source, this.snapshot.range)) {
+      this.isMeasuring = false;
+      this.zoomWrapEl.removeClass("vml-print-preview--measuring");
+      this.lastUnscaledContentHeight = 0;
+      this.lastUnscaledSheetHeight = 0;
+      this.lastUnscaledSheetWidth = sheetWidthCss;
+      this.renderStatusSummary(t(this.snapshot.range ? "exportPngEmptySelection" : "exportPngEmpty"));
+      this.updatePresentationZoom();
+      return;
+    }
+
+    this.renderStatusSummary(t("exportPreviewPngRendering"));
+    this.isMeasuring = true;
+    this.zoomWrapEl.addClass("vml-print-preview--measuring");
+
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    this.activeAbort = controller;
+
+    const handle = this.renderPreviewFn(
+      this.app,
+      {
+        source: this.snapshot.source,
+        range: this.snapshot.range,
+        sourcePath: this.snapshot.sourcePath,
+        container: this.contentHostEl,
+        mode: "continuous",
+        renderWebEmbeds: true,
+        signal: controller?.signal,
+      },
+    );
+    this.activeHandle = handle;
+
+    void handle.ready.then(
+      () => {
+        if (this.closed || generation !== this.renderGeneration || this.activeHandle !== handle) {
+          handle.dispose();
+          return;
+        }
+        this.applyPngMeasurements(sheetWidthCss);
+        this.isMeasuring = false;
+        this.zoomWrapEl?.removeClass("vml-print-preview--measuring");
+        this.updatePngMetricsAndGuides();
+        this.updatePresentationZoom();
+      },
+      (error: unknown) => {
+        if (this.closed || generation !== this.renderGeneration || this.activeHandle !== handle) {
+          return;
+        }
+        this.isMeasuring = false;
+        this.zoomWrapEl?.removeClass("vml-print-preview--measuring");
+        if (isAbortError(error)) {
+          return;
+        }
+        console.error("Adjustable Media: PNG preview render failed", error);
+        this.renderStatusSummary(t("exportPreviewPngFailed"));
+        this.updatePresentationZoom();
+      },
+    );
+  }
+
+  private measureUnscaledContentHeight(): number {
     const contentEl = this.contentHostEl?.querySelector<HTMLElement>(":scope > .vml-static-content")
       ?? this.contentHostEl;
-    const contentHeight = contentEl
-      ? Math.max(contentEl.offsetHeight || 0, contentEl.getBoundingClientRect().height || 0)
-      : 0;
-    const sheetRect = this.sheetEl?.getBoundingClientRect();
-    const sheetWidth = Math.max(
-      this.sheetEl?.offsetWidth || 0,
-      sheetRect?.width || 0,
-      printableWidthPx + 2 * FALLBACK_SHEET_PAD_X_PX,
-    );
-    const sheetHeight = Math.max(
-      this.sheetEl?.offsetHeight || 0,
-      sheetRect?.height || 0,
-    );
+    if (!contentEl) {
+      return 0;
+    }
+    // During --measuring transform is none, so both offsetHeight and getBoundingClientRect() are unscaled.
+    // Afterwards, CSS transform: scale() changes getBoundingClientRect() but never offsetHeight.
+    if (this.isMeasuring) {
+      return Math.max(contentEl.offsetHeight || 0, contentEl.getBoundingClientRect().height || 0);
+    }
+    return contentEl.offsetHeight || 0;
+  }
+
+  private applyPdfMeasurements(geometry: ReturnType<typeof computePaperGeometry>): void {
+    const contentHeight = this.measureUnscaledContentHeight();
+    const scaledContentHeight = contentHeight > 0 ? Math.ceil(contentHeight * geometry.scaleFactor) : 0;
+    this.scaleBoxEl?.setCssProps({
+      "--vml-preview-scaled-height": scaledContentHeight > 0 ? `${scaledContentHeight}px` : "",
+    });
     this.lastUnscaledContentHeight = contentHeight;
-    this.lastUnscaledSheetWidth = sheetWidth;
-    this.lastUnscaledSheetHeight = sheetHeight;
+    this.lastUnscaledSheetWidth = geometry.paperWidthPx;
+    this.lastUnscaledSheetHeight = Math.ceil(scaledContentHeight + 2 * geometry.marginPx);
+  }
+
+  private applyPngMeasurements(sheetWidthCss: number): void {
+    const contentHeight = this.measureUnscaledContentHeight();
+    const sheetRect = this.sheetEl?.getBoundingClientRect();
+    const rectHeight = sheetRect?.height || 0;
+    const scrollHeight = this.sheetEl?.scrollHeight || 0;
+    const measuredSheetHeight = rectHeight > 0 && Math.abs(scrollHeight - rectHeight) <= 2
+      ? rectHeight
+      : Math.max(this.sheetEl?.offsetHeight || 0, rectHeight, scrollHeight);
+    this.lastUnscaledContentHeight = contentHeight;
+    this.lastUnscaledSheetWidth = sheetWidthCss;
+    this.lastUnscaledSheetHeight = measuredSheetHeight > 0
+      ? measuredSheetHeight
+      : contentHeight + 2 * this.pngState.padCss;
   }
 
   private refreshUnscaledSheetMetrics(): void {
     if (!this.sheetEl || !this.contentHostEl) {
       return;
     }
-    const contentEl = this.contentHostEl.querySelector<HTMLElement>(":scope > .vml-static-content")
-      ?? this.contentHostEl;
-    const nextContentHeight = contentEl.offsetHeight || 0;
-    const nextSheetHeight = this.sheetEl.offsetHeight || 0;
-    const nextSheetWidth = this.sheetEl.offsetWidth || 0;
-    if (nextSheetWidth > 0) {
-      this.lastUnscaledSheetWidth = nextSheetWidth;
-    }
-    if (nextSheetHeight > 0 && Math.abs(nextSheetHeight - this.lastUnscaledSheetHeight) >= 1) {
-      this.lastUnscaledSheetHeight = nextSheetHeight;
-    }
-    if (nextContentHeight > 0 && Math.abs(nextContentHeight - this.lastUnscaledContentHeight) >= 1) {
-      this.lastUnscaledContentHeight = nextContentHeight;
-      if (this.showGuides) {
+    const nextContentHeight = this.measureUnscaledContentHeight();
+    if (this.activeTab === "pdf") {
+      if (nextContentHeight > 0 && Math.abs(nextContentHeight - this.lastUnscaledContentHeight) >= 1) {
         const geometry = computePaperGeometry(this.config);
-        this.renderPageGuides(this.lastUnscaledContentHeight, geometry.printableHeightPx);
+        this.applyPdfMeasurements(geometry);
+        this.renderPdfPageGuides(this.lastUnscaledContentHeight, geometry);
+      }
+      return;
+    }
+
+    const nextSheetHeight = Math.max(this.sheetEl.offsetHeight || 0, this.sheetEl.scrollHeight || 0);
+    const sheetHeightChanged = nextSheetHeight > 0 && Math.abs(nextSheetHeight - this.lastUnscaledSheetHeight) >= 1;
+    const contentHeightChanged = nextContentHeight > 0 && Math.abs(nextContentHeight - this.lastUnscaledContentHeight) >= 1;
+    if (sheetHeightChanged || contentHeightChanged) {
+      this.lastUnscaledContentHeight = nextContentHeight || this.lastUnscaledContentHeight;
+      this.lastUnscaledSheetHeight = nextSheetHeight > 0
+        ? nextSheetHeight
+        : this.lastUnscaledContentHeight + 2 * this.pngState.padCss;
+      this.updatePngMetricsAndGuides();
+    }
+  }
+
+  private availableViewportWidth(): number {
+    if (!this.viewportEl) {
+      return 0;
+    }
+    const rawWidth = this.viewportEl.clientWidth || this.viewportEl.getBoundingClientRect().width || 0;
+    if (rawWidth <= 0) {
+      return 0;
+    }
+    const win = this.hostWindow();
+    if (win && typeof win.getComputedStyle === "function") {
+      try {
+        const style = win.getComputedStyle(this.viewportEl);
+        const padLeft = parseFloat(style?.paddingLeft ?? "0") || 0;
+        const padRight = parseFloat(style?.paddingRight ?? "0") || 0;
+        const contentBoxWidth = rawWidth - padLeft - padRight;
+        if (contentBoxWidth > 0) {
+          return contentBoxWidth;
+        }
+      } catch {
+        // Fall back to rawWidth
       }
     }
+    return rawWidth;
   }
 
   private updatePresentationZoom(): void {
     if (!this.viewportEl || !this.stageEl || !this.zoomWrapEl) {
       return;
     }
-    const geometry = computePaperGeometry(this.config);
     const sheetOuterWidth = this.lastUnscaledSheetWidth > 0
       ? this.lastUnscaledSheetWidth
-      : geometry.printableWidthPx + 2 * FALLBACK_SHEET_PAD_X_PX;
-    const rawViewportWidth = this.viewportEl.clientWidth || this.viewportEl.getBoundingClientRect().width || 0;
-    const availableWidth = rawViewportWidth > VIEWPORT_HORIZONTAL_GUTTER_PX
-      ? rawViewportWidth - VIEWPORT_HORIZONTAL_GUTTER_PX
-      : rawViewportWidth;
+      : (this.activeTab === "png"
+        ? this.effectivePngWidthCss()
+        : computePaperGeometry(this.config).paperWidthPx);
+    const availableWidth = this.availableViewportWidth();
     const zoom = computeFitScale(availableWidth, sheetOuterWidth);
 
     this.zoomWrapEl.setCssProps({ "--vml-preview-zoom": String(zoom) });
@@ -648,30 +1143,104 @@ export class PrintPreviewModal extends Modal {
           ? `${Math.ceil(this.lastUnscaledSheetHeight * zoom)}px`
           : "auto",
       });
-      this.zoomBadgeEl?.setText(t("printPreviewFitZoom", { percent: String(Math.round(zoom * 100)) }));
-      this.zoomBadgeEl?.removeClass("vml-print-preview--hidden");
     } else {
       this.stageEl.setCssProps({
         "--vml-preview-stage-width": "",
         "--vml-preview-stage-height": "",
       });
-      this.zoomBadgeEl?.addClass("vml-print-preview--hidden");
     }
   }
 
-  private renderPageGuides(contentHeightPx: number, printableHeightPx: number): void {
+  private updatePngMetricsAndGuides(): void {
+    const sheetWidthCss = this.effectivePngWidthCss();
+    const padCss = this.pngState.padCss;
+    const dpr = this.previewScaleFactor();
+    const measuredHeightCss = this.lastUnscaledSheetHeight > 0
+      ? this.lastUnscaledSheetHeight
+      : this.lastUnscaledContentHeight + 2 * padCss;
+    const widthPx = cssToPx(sheetWidthCss, dpr);
+    const heightPx = cssToPx(measuredHeightCss, dpr);
+    const parts = planPngParts(heightPx, widthPx);
+
+    if (this.guidesEl) {
+      this.guidesEl.empty();
+      const hasSplit = parts.length > 1;
+      this.guidesEl.toggleClass("vml-print-preview--hidden", !hasSplit);
+      if (hasSplit) {
+        for (const part of parts) {
+          if (part.index === 0) continue;
+          const offsetCss = Math.max(0, part.startY / dpr - padCss);
+          const line = this.guidesEl.createDiv({
+            cls: "vml-print-preview__guide-line vml-print-preview__guide-line--png",
+          });
+          line.setCssProps({ "--vml-guide-top": `${Number(offsetCss.toFixed(2))}px` });
+          line.createSpan({
+            cls: "vml-print-preview__guide-label",
+            text: t("exportPreviewPngGuideLabel", { part: String(part.index + 1) }),
+          });
+        }
+      }
+    }
+
+    this.renderPngSummary(widthPx, heightPx, parts.length, sheetWidthCss);
+  }
+
+  private renderPngSummary(
+    widthPx: number,
+    heightPx: number,
+    partCount: number,
+    effectiveWidthCss: number,
+  ): void {
+    if (!this.summaryEl) {
+      return;
+    }
+    this.summaryEl.empty();
+    this.summaryEl.removeClass("vml-print-preview--hidden");
+
+    const segments: string[] = [];
+    if (this.snapshot.range) {
+      segments.push(t("exportPreviewPngSelectionPrefix"));
+    }
+    segments.push(
+      partCount > 1
+        ? t("exportPreviewPngSummaryParts", {
+          width: String(widthPx),
+          height: String(heightPx),
+          count: String(partCount),
+        })
+        : t("exportPreviewPngSummarySingle", {
+          width: String(widthPx),
+          height: String(heightPx),
+        }),
+    );
+
+    this.summaryEl.createSpan({
+      cls: "vml-print-preview__status",
+      text: segments.join(" · "),
+    });
+
+    if (effectiveWidthCss < this.pngState.widthPx) {
+      this.summaryEl.createSpan({
+        cls: "vml-print-preview__hint",
+        text: t("exportPreviewPngClampedHint", { width: String(effectiveWidthCss) }),
+      });
+    }
+  }
+
+  private renderPdfPageGuides(
+    contentHeightPx: number,
+    geometry: ReturnType<typeof computePaperGeometry>,
+  ): void {
     if (!this.guidesEl) {
       return;
     }
     this.guidesEl.empty();
-    this.guidesEl.toggleClass("vml-print-preview--hidden", !this.showGuides);
-    if (!this.showGuides) {
-      return;
-    }
-    const offsets = computePageGuideOffsets(contentHeightPx, printableHeightPx);
+    const offsets = computePageGuideOffsets(contentHeightPx, geometry.printableHeightPx);
+    this.guidesEl.toggleClass("vml-print-preview--hidden", offsets.length === 0);
     offsets.forEach((offset, index) => {
+      const scaledTop = offset * geometry.scaleFactor;
       const line = this.guidesEl!.createDiv({ cls: "vml-print-preview__guide-line" });
-      line.setCssProps({ "--vml-guide-top": `${Number(offset.toFixed(2))}px` });
+      line.setCssProps({ "--vml-guide-top": `${Number(scaledTop.toFixed(2))}px` });
       line.createSpan({
         cls: "vml-print-preview__guide-label",
         text: t("printPreviewGuideLabel", { page: String(index + 2) }),
@@ -684,7 +1253,17 @@ export class PrintPreviewModal extends Modal {
       return;
     }
     this.summaryEl.empty();
+    this.summaryEl.removeClass("vml-print-preview--hidden");
     this.summaryEl.createSpan({ cls: "vml-print-preview__status", text });
+  }
+
+  private pdfMatchHintText(): string {
+    return t("exportPreviewPdfMatchHint", {
+      paper: t(paperLabelKey(this.config.paper)),
+      orientation: t(this.config.orientation === "landscape" ? "printPreviewLandscape" : "printPreviewPortrait"),
+      margin: t(marginLabelKey(this.config.margin)),
+      scale: `${this.config.downscalePercent}%`,
+    });
   }
 
   private renderDowngradeSummary(report: PrintPaginationReport): void {
@@ -697,17 +1276,19 @@ export class PrintPreviewModal extends Modal {
     const stackedCount = report.stacked.length;
 
     if (unfloatedCount === 0 && stackedCount === 0) {
+      if (!this.hasPdfExport) {
+        this.summaryEl.addClass("vml-print-preview--hidden");
+        return;
+      }
+      this.summaryEl.removeClass("vml-print-preview--hidden");
       this.summaryEl.createSpan({
-        cls: "vml-print-preview__badge vml-print-preview__badge--clean",
-        text: t("printPreviewNoDowngrades"),
-      });
-      this.summaryEl.createSpan({
-        cls: "vml-print-preview__hint",
-        text: t("printPreviewGuidesHint"),
+        cls: "vml-print-preview__hint vml-print-preview__hint--solo",
+        text: this.pdfMatchHintText(),
       });
       return;
     }
 
+    this.summaryEl.removeClass("vml-print-preview--hidden");
     const counts: string[] = [];
     if (unfloatedCount > 0) {
       counts.push(t("printPreviewUnfloatedCount", { count: String(unfloatedCount) }));
@@ -737,6 +1318,12 @@ export class PrintPreviewModal extends Modal {
       });
       pill.addEventListener("click", () => this.focusDowngradedBlock(target));
     });
+    if (this.hasPdfExport) {
+      this.summaryEl.createSpan({
+        cls: "vml-print-preview__hint",
+        text: this.pdfMatchHintText(),
+      });
+    }
   }
 
   private focusDowngradedBlock(target: HTMLElement): void {
@@ -771,22 +1358,45 @@ export class PrintPreviewModal extends Modal {
 }
 
 /**
- * Registers the cross-platform "Preview print layout" command (desktop & mobile, no default hotkey)
- * and ensures plugin unload closes any open preview modal cleanly.
+ * Registers the cross-platform "Preview print layout" command (desktop & mobile, no default hotkey),
+ * adds a single unified "Export preview…" note menu entry beside native PDF export (always full note),
+ * and ensures plugin unload closes any open modal.
  */
 export function registerPrintPreviewCommand(
   plugin: Plugin,
-  options?: Pick<PrintPreviewModalOptions, "renderPreview">,
+  options?: RegisterPrintPreviewOptions,
 ): void {
-  let activeModal: PrintPreviewModal | null = null;
   let unloaded = false;
 
   plugin.register(() => {
     unloaded = true;
-    const modal = activeModal;
-    activeModal = null;
-    modal?.close();
+    closeActiveExportPreviewModal();
   });
+
+  const openForView = (view: MarkdownView): boolean => {
+    if (unloaded || !view.file) {
+      return false;
+    }
+    const snapshot = capturePrintPreviewSnapshot(plugin.app, view);
+    if (!snapshot) {
+      return false;
+    }
+    const onExportPdf = hasCommand(plugin.app, NATIVE_EXPORT_PDF_COMMAND_ID)
+      ? () => {
+        openNativePdfExportForView(plugin.app, view);
+      }
+      : undefined;
+    const onExportPng = options?.createPngExportHandler?.(view);
+    openSharedExportPreviewModal(plugin.app, snapshot, {
+      initialTab: "pdf",
+      initialPngState: options?.getInitialPngState?.(),
+      renderPreview: options?.renderPreview,
+      onExportPdf,
+      onExportPng,
+      onPngStateChange: options?.onPngStateChange,
+    });
+    return true;
+  };
 
   plugin.addCommand({
     id: "preview-print-layout",
@@ -802,22 +1412,26 @@ export function registerPrintPreviewCommand(
       if (checking) {
         return true;
       }
-      const snapshot = capturePrintPreviewSnapshot(plugin.app, view);
-      if (!snapshot) {
-        return false;
-      }
-      activeModal?.close();
-      const modal = new PrintPreviewModal(plugin.app, snapshot, {
-        renderPreview: options?.renderPreview,
-        onClose: () => {
-          if (activeModal === modal) {
-            activeModal = null;
-          }
-        },
-      });
-      activeModal = modal;
-      modal.open();
-      return true;
+      return openForView(view);
     },
   });
+
+  plugin.registerEvent(plugin.app.workspace.on("file-menu", (menu, file, _source, leaf) => {
+    if (unloaded) {
+      return;
+    }
+    const view = leaf?.view instanceof MarkdownView && leaf.view.file && leaf.view.file.path === file.path
+      ? leaf.view
+      : null;
+    if (!view) {
+      return;
+    }
+    menu.addItem((item) => item
+      .setTitle(t("menuExportPreview"))
+      .setIcon("printer")
+      .setSection("action")
+      .onClick(() => {
+        openForView(view);
+      }));
+  }));
 }

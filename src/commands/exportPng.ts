@@ -1,18 +1,40 @@
 import { MarkdownView, Notice, Platform, type App, type Plugin } from "obsidian";
 
 import { captureNoteAsPng, createAbortError, isAbortError } from "../desktop/capturePng.ts";
-import type { DesktopCaptureBridge } from "../desktop/electronCapture.ts";
+import {
+  desktopFileSaveBridge,
+  type DesktopCaptureBridge,
+  type DesktopFileSaveBridge,
+} from "../desktop/electronCapture.ts";
+import { deriveExternalPartPaths, dirnameOfFsPath } from "../desktop/pngTiles.ts";
 import { editorOfInfo } from "../editor/editorInfo.ts";
 import type { ExportApiV1, ExportRange } from "../export/contract.ts";
+import {
+  DEFAULT_PNG_EXPORT_STATE,
+  type ExportPngDestination,
+  type ExportPngModalState,
+  type ExportPngSettings,
+} from "../export/pngSettings.ts";
 import { hasExportableContent } from "../export/sourcePlan.ts";
 import { allocateExportPaths, writeExportBinary } from "../layout/writeBack.ts";
 import { t } from "../view/messages.ts";
+import { hasCommand } from "../view/obsidianInternals.ts";
+import {
+  closeActiveExportPreviewModal,
+  openNativePdfExportForView,
+  openSharedExportPreviewModal,
+  type PrintPreviewSnapshot,
+  type RegisterPrintPreviewOptions,
+} from "../view/printPreviewModal.ts";
+
+const NATIVE_EXPORT_PDF_COMMAND_ID = "workspace:export-pdf";
 
 export interface ExportSnapshot {
   readonly source: string;
   readonly range?: ExportRange;
   readonly sourcePath: string;
   readonly baseName: string;
+  readonly noteTitle: string;
   readonly cssClasses: readonly string[];
   readonly dir?: "ltr" | "rtl";
   readonly win: Window;
@@ -24,9 +46,15 @@ export interface ExportSnapshot {
 export interface ExportPngRunOptions {
   readonly signal?: AbortSignal;
   readonly bridge?: DesktopCaptureBridge;
+  readonly fileSaveBridge?: DesktopFileSaveBridge;
+  readonly sheetWidthCss?: number;
+  readonly padCss?: number;
+  readonly destination?: ExportPngDestination;
 }
 
 let exportInFlight = false;
+let lastModalState: ExportPngModalState = { ...DEFAULT_PNG_EXPORT_STATE };
+let lastExportDir: string | undefined;
 
 /** Extract normalized frontmatter `cssclasses` / legacy `cssclass` tokens in order without duplicates. */
 export function extractNoteCssClasses(frontmatter: Record<string, unknown> | undefined): string[] {
@@ -117,6 +145,7 @@ export function captureExportSnapshot(app: App, view: MarkdownView): ExportSnaps
     range,
     sourcePath: file.path,
     baseName,
+    noteTitle: file.basename,
     cssClasses,
     dir,
     win,
@@ -127,8 +156,9 @@ export function captureExportSnapshot(app: App, view: MarkdownView): ExportSnaps
 }
 
 /**
- * Execute a frozen PNG export snapshot, allocating vault paths once part count is known and
- * writing PNG binary assets without ever modifying any Markdown note.
+ * Execute a frozen PNG export snapshot, writing either to a user-chosen external filesystem path
+ * (via desktop Save dialog + lazy `fs/promises`) or into the vault attachment folder via
+ * `Vault.createBinary`, without ever modifying any Markdown note.
  */
 export async function exportSnapshotAsPng(
   app: App,
@@ -152,11 +182,39 @@ export async function exportSnapshotAsPng(
     return null;
   }
 
+  const destination: ExportPngDestination = options?.destination ?? "vault";
+  const fileSaveBridge = options?.fileSaveBridge ?? desktopFileSaveBridge;
+  let chosenExternalPath: string | null = null;
+
   exportInFlight = true;
   let allocatedPaths: string[] | null = null;
   const savedPaths: string[] = [];
 
   try {
+    if (destination === "dialog") {
+      const picked = await fileSaveBridge.pickSavePngPath(
+        snapshot.win,
+        `${snapshot.baseName}.png`,
+        t("exportPngDialogTitle"),
+        lastExportDir,
+      );
+      if (options?.signal?.aborted) {
+        return null;
+      }
+      if (picked.status === "canceled") {
+        return null;
+      }
+      if (picked.status === "unavailable") {
+        new Notice(t("exportPngDialogUnavailable"));
+        return null;
+      }
+      chosenExternalPath = picked.filePath;
+      const pickedDir = dirnameOfFsPath(chosenExternalPath);
+      if (pickedDir) {
+        lastExportDir = pickedDir;
+      }
+    }
+
     await captureNoteAsPng(
       {
         source: snapshot.source,
@@ -164,6 +222,9 @@ export async function exportSnapshotAsPng(
         sourcePath: snapshot.sourcePath,
         cssClasses: snapshot.cssClasses,
         dir: snapshot.dir,
+        sheetWidthCss: options?.sheetWidthCss,
+        padXCss: options?.padCss,
+        padYCss: options?.padCss,
         win: snapshot.win,
         doc: snapshot.doc,
         fallbackWin: snapshot.fallbackWin,
@@ -176,7 +237,13 @@ export async function exportSnapshotAsPng(
           throw createAbortError();
         }
         if (!allocatedPaths) {
-          allocatedPaths = await allocateExportPaths(app, snapshot.sourcePath, snapshot.baseName, part.total, "png");
+          if (chosenExternalPath) {
+            allocatedPaths = fileSaveBridge.allocateExternalPartPaths
+              ? await fileSaveBridge.allocateExternalPartPaths(snapshot.win, chosenExternalPath, part.total)
+              : deriveExternalPartPaths(chosenExternalPath, part.total);
+          } else {
+            allocatedPaths = await allocateExportPaths(app, snapshot.sourcePath, snapshot.baseName, part.total, "png");
+          }
         }
         if (options?.signal?.aborted) {
           throw createAbortError();
@@ -185,8 +252,13 @@ export async function exportSnapshotAsPng(
         if (!targetPath) {
           throw new Error(`Missing allocated export path for part ${part.index + 1}.`);
         }
-        const created = await writeExportBinary(app, targetPath, part.data);
-        savedPaths.push(created.path);
+        if (chosenExternalPath) {
+          await fileSaveBridge.writeExternalPngFile(snapshot.win, targetPath, part.data, part.total > 1);
+          savedPaths.push(targetPath);
+        } else {
+          const created = await writeExportBinary(app, targetPath, part.data);
+          savedPaths.push(created.path);
+        }
       },
       options?.bridge,
     );
@@ -237,15 +309,79 @@ export async function exportSnapshotAsPng(
   }
 }
 
-/** Register the desktop-only "Export as PNG" command without a default hotkey. */
-export function registerExportPngCommand(plugin: Plugin, exportV1: ExportApiV1): void {
+/**
+ * Register the desktop-only "Export as PNG" command (no default hotkey) and note/editor menu entries.
+ * Returns a preview-modal bridge so the PDF print preview modal can also switch to PNG preview & export.
+ */
+export function registerExportPngCommand(
+  plugin: Plugin,
+  exportV1: ExportApiV1,
+): Pick<RegisterPrintPreviewOptions, "createPngExportHandler" | "getInitialPngState" | "onPngStateChange"> | undefined {
   if (!Platform.isDesktopApp) {
-    return;
+    return undefined;
   }
   const unloadController = new AbortController();
   plugin.register(() => {
     unloadController.abort(createAbortError("Plugin unloaded."));
+    closeActiveExportPreviewModal();
   });
+
+  const runWithSettings = (
+    snapshot: ExportSnapshot,
+    settings: ExportPngSettings,
+    nextState: ExportPngModalState,
+  ): void => {
+    lastModalState = { ...nextState };
+    void exportSnapshotAsPng(plugin.app, snapshot, exportV1, {
+      sheetWidthCss: settings.sheetWidthCss,
+      padCss: settings.padCss,
+      destination: settings.destination,
+      signal: unloadController.signal,
+    });
+  };
+
+  const openModalForView = (view: MarkdownView): boolean => {
+    if (unloadController.signal.aborted || !view.file) {
+      return false;
+    }
+    if (exportInFlight) {
+      new Notice(t("exportPngBusy"));
+      return true;
+    }
+    const snapshot = captureExportSnapshot(plugin.app, view);
+    if (!snapshot) {
+      return false;
+    }
+    if (!hasExportableContent(snapshot.source, snapshot.range)) {
+      new Notice(t(snapshot.range ? "exportPngEmptySelection" : "exportPngEmpty"));
+      return true;
+    }
+    const previewSnapshot: PrintPreviewSnapshot = {
+      source: snapshot.source,
+      range: snapshot.range,
+      sourcePath: snapshot.sourcePath,
+      cssClasses: snapshot.cssClasses,
+      isRtl: snapshot.dir === "rtl",
+      title: snapshot.noteTitle,
+    };
+    const onExportPdf = hasCommand(plugin.app, NATIVE_EXPORT_PDF_COMMAND_ID)
+      ? () => {
+        openNativePdfExportForView(plugin.app, view);
+      }
+      : undefined;
+    openSharedExportPreviewModal(plugin.app, previewSnapshot, {
+      initialTab: "png",
+      initialPngState: lastModalState,
+      onPngStateChange: (state) => {
+        lastModalState = { ...state };
+      },
+      onExportPng: (settings, nextState) => {
+        runWithSettings(snapshot, settings, nextState);
+      },
+      onExportPdf,
+    });
+    return true;
+  };
 
   plugin.addCommand({
     id: "export-as-png",
@@ -261,12 +397,46 @@ export function registerExportPngCommand(plugin: Plugin, exportV1: ExportApiV1):
       if (checking) {
         return true;
       }
-      const snapshot = captureExportSnapshot(plugin.app, view);
-      if (!snapshot) {
-        return false;
-      }
-      void exportSnapshotAsPng(plugin.app, snapshot, exportV1, { signal: unloadController.signal });
-      return true;
+      return openModalForView(view);
     },
   });
+
+  plugin.registerEvent(plugin.app.workspace.on("editor-menu", (menu, editor, info) => {
+    if (unloadController.signal.aborted || !editor.somethingSelected()) {
+      return;
+    }
+    const view = info instanceof MarkdownView && info.file ? info : null;
+    if (!view) {
+      return;
+    }
+    menu.addItem((item) => item
+      .setTitle(t("menuExportSelectionPng"))
+      .setIcon("image")
+      .setSection("vml-export")
+      .onClick(() => {
+        openModalForView(view);
+      }));
+  }));
+
+  return {
+    getInitialPngState: () => lastModalState,
+    onPngStateChange: (state) => {
+      lastModalState = { ...state };
+    },
+    createPngExportHandler: (view) => {
+      const captured = captureExportSnapshot(plugin.app, view);
+      if (!captured) {
+        return undefined;
+      }
+      // Print preview renders the whole note, so switching to PNG inside it exports the full note too.
+      const fullSnapshot: ExportSnapshot = {
+        ...captured,
+        range: undefined,
+        baseName: captured.noteTitle,
+      };
+      return (settings, nextState) => {
+        runWithSettings(fullSnapshot, settings, nextState);
+      };
+    },
+  };
 }

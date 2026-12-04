@@ -30,8 +30,10 @@ export interface LayoutViewOptions {
   refs?: RefContext;
   /** Export waits for the Markdown inside the layout before printing. */
   renderTasks?: Promise<void>[];
-  /** Static export renders web embeds as links without starting live iframes. */
+  /** Static export renders web embeds as offline link cards unless `renderWebEmbeds` is enabled. */
   staticExport?: boolean;
+  /** When true together with `staticExport`, render live web iframes / native web embeds (used by PNG export & preview). */
+  renderWebEmbeds?: boolean;
   /** When true, video elements request `preload="auto"` at creation time so first frames decode promptly. */
   waitForVideoFrames?: boolean;
   /** Optional abort signal to cancel pending async diagram/Markdown render waits cleanly. */
@@ -352,8 +354,22 @@ function renderItem(rowEl: HTMLElement, row: LayoutRow, item: LayoutItem, index:
   if (item.embed.kind === "web") {
     itemEl.addClass("vml-item--web");
     const web = mediaHost.createDiv({ cls: "vml-item__media vml-item__web markdown-rendered" });
-    if (options.staticExport) renderWebLink(web, item.embed);
-    else {
+    if (options.staticExport && !options.renderWebEmbeds) {
+      web.addClass("vml-item__web--card");
+      renderWebLink(web, item.embed, { card: true });
+    } else if (options.staticExport && options.renderWebEmbeds) {
+      if (item.embed.syntax === "iframe") {
+        renderWebFrame(web, item.embed, { eager: true, interactive: false });
+      } else {
+        renderMarkdown(web, item.embed.raw, options, () => {
+          for (const frame of Array.from(web.querySelectorAll<HTMLIFrameElement>("iframe"))) {
+            if (frame.getAttribute("loading") === "lazy") {
+              frame.setAttribute("loading", "eager");
+            }
+          }
+        });
+      }
+    } else {
       if (item.embed.syntax === "iframe") renderWebFrame(web, item.embed);
       else renderMarkdown(web, item.embed.raw, options);
       const toolbar = itemEl.createDiv({ cls: "vml-web-toolbar" });

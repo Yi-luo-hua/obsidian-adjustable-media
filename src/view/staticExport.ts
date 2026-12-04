@@ -25,6 +25,8 @@ import { wrapPrintLists } from "./readingLists.ts";
 export type { PrintPaginationReport };
 
 const DEFAULT_TIMEOUT_MS = 15_000;
+const WEB_FRAME_LOAD_TIMEOUT_MS = 6_000;
+const WEB_FRAME_SETTLE_MS = 600;
 const staticRoots = new WeakSet<HTMLElement>();
 
 export interface ManagedExportApi {
@@ -318,6 +320,11 @@ function createStaticExportHandle(
       const deadline = createUnifiedDeadline(content.win, timeoutMs);
       clearDeadline = () => deadline.clear();
       const stopDeadlineOnAbort = onAbort(() => deadline.clear());
+      const renderWebEmbeds = Boolean(request.renderWebEmbeds);
+      const waitForVideoFrames = Boolean(request.waitForVideoFrames);
+      const webFrames = renderWebEmbeds && waitForVideoFrames
+        ? createWebFrameTracker(content)
+        : null;
       const entries: RenderedPrintEntry[] = [];
 
       try {
@@ -327,6 +334,10 @@ function createStaticExportHandle(
         await MarkdownRenderer.render(app, bodyMarkdown, content, request.sourcePath, child);
         ensureActive();
         markCaptions(content, plan.markdown, plan.leadingContext);
+        if (renderWebEmbeds) {
+          promoteLazyWebFrames(content);
+          webFrames?.scan();
+        }
 
         const tasks: Promise<void>[] = [];
         const skips = effectiveWrapSkips(plan.fullLines, plan.blocks);
@@ -350,11 +361,13 @@ function createStaticExportHandle(
             refs,
             renderTasks: tasks,
             staticExport: true,
+            renderWebEmbeds,
             waitForVideoFrames: request.waitForVideoFrames,
             signal: internalAbort?.signal,
           });
           entries.push({ blockIndex: index, slot, root, model, unfloated: false });
         });
+        webFrames?.scan();
 
         if (tasks.length > 0) {
           const allTasks = Promise.allSettled(tasks).then((outcomes) => {
@@ -370,16 +383,24 @@ function createStaticExportHandle(
           }
         }
         ensureActive();
+        if (renderWebEmbeds) {
+          promoteLazyWebFrames(content);
+          webFrames?.scan();
+        }
 
         await waitForStaticResources(
           content,
-          Boolean(request.waitForVideoFrames),
+          waitForVideoFrames,
           deadline,
           onAbort,
           isAborted,
         );
+        if (webFrames) {
+          await webFrames.wait(deadline, onAbort, isAborted);
+        }
         ensureActive();
       } finally {
+        webFrames?.dispose();
         stopDeadlineOnAbort();
         deadline.clear();
       }
@@ -679,6 +700,242 @@ async function waitForStaticResources(
   if (waits.length > 0) {
     await Promise.all(waits);
   }
+}
+
+function promoteLazyWebFrames(content: HTMLElement): void {
+  for (const frame of Array.from(content.querySelectorAll<HTMLIFrameElement>("iframe"))) {
+    if (frame.getAttribute("loading") === "lazy") {
+      frame.setAttribute("loading", "eager");
+    }
+  }
+}
+
+interface TrackedWebFrame {
+  settled: boolean;
+  loaded: boolean;
+  detach: () => void;
+}
+
+interface WebFrameTracker {
+  scan(): void;
+  wait(
+    deadline: UnifiedDeadline,
+    onAbort: (cb: () => void) => () => void,
+    isAborted: () => boolean,
+  ): Promise<void>;
+  dispose(): void;
+}
+
+/** Tracks mounted live iframes from creation so fast loads are never missed before waiting. */
+function createWebFrameTracker(content: HTMLElement): WebFrameTracker {
+  const frames = new Map<HTMLIFrameElement, TrackedWebFrame>();
+  const waiters = new Set<() => void>();
+  let observer: MutationObserver | null = null;
+  let disposed = false;
+
+  const notifyIfAllSettled = (): void => {
+    for (const entry of frames.values()) {
+      if (!entry.settled) {
+        return;
+      }
+    }
+    const pending = [...waiters];
+    waiters.clear();
+    for (const cb of pending) {
+      cb();
+    }
+  };
+
+  const trackFrame = (frame: HTMLIFrameElement): void => {
+    if (disposed || frames.has(frame)) {
+      return;
+    }
+    if (!frame.getAttribute("src")) {
+      return;
+    }
+    if (frame.getAttribute("loading") === "lazy") {
+      frame.setAttribute("loading", "eager");
+    }
+    const entry: TrackedWebFrame = {
+      settled: false,
+      loaded: false,
+      detach: () => {},
+    };
+    const onLoad = (): void => {
+      if (entry.settled) return;
+      entry.settled = true;
+      entry.loaded = true;
+      entry.detach();
+      notifyIfAllSettled();
+    };
+    const onError = (): void => {
+      if (entry.settled) return;
+      entry.settled = true;
+      entry.loaded = false;
+      entry.detach();
+      notifyIfAllSettled();
+    };
+    entry.detach = (): void => {
+      frame.removeEventListener("load", onLoad);
+      frame.removeEventListener("error", onError);
+    };
+    frame.addEventListener("load", onLoad);
+    frame.addEventListener("error", onError);
+    frames.set(frame, entry);
+  };
+
+  const scan = (): void => {
+    if (disposed) {
+      return;
+    }
+    for (const frame of Array.from(content.querySelectorAll<HTMLIFrameElement>("iframe"))) {
+      trackFrame(frame);
+    }
+  };
+
+  const ObserverCtor = (content.win as (Window & typeof window) | undefined)?.MutationObserver;
+  if (typeof ObserverCtor === "function") {
+    observer = new ObserverCtor(() => {
+      scan();
+    });
+    observer.observe(content, { childList: true, subtree: true });
+  }
+
+  const waitDelay = (
+    delayMs: number,
+    deadline: UnifiedDeadline,
+    onAbort: (cb: () => void) => () => void,
+    isAborted: () => boolean,
+  ): Promise<void> => {
+    if (isAborted()) {
+      return Promise.reject(createAbortError("Static export aborted"));
+    }
+    if (delayMs <= 0 || deadline.isExpired()) {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve, reject) => {
+      let finished = false;
+      let timer = 0;
+      let stopDeadline = (): void => {};
+      let stopAbort = (): void => {};
+
+      const finish = (aborted: boolean): void => {
+        if (finished) return;
+        finished = true;
+        if (timer) {
+          content.win.clearTimeout(timer);
+          timer = 0;
+        }
+        stopDeadline();
+        stopAbort();
+        if (aborted) {
+          reject(createAbortError("Static export aborted"));
+        } else {
+          resolve();
+        }
+      };
+
+      stopDeadline = deadline.onExpire(() => finish(false));
+      stopAbort = onAbort(() => finish(true));
+      if (finished) return;
+      timer = content.win.setTimeout(() => {
+        timer = 0;
+        finish(false);
+      }, delayMs);
+    });
+  };
+
+  const wait = async (
+    deadline: UnifiedDeadline,
+    onAbort: (cb: () => void) => () => void,
+    isAborted: () => boolean,
+  ): Promise<void> => {
+    scan();
+    if (isAborted()) {
+      throw createAbortError("Static export aborted");
+    }
+    if (frames.size === 0 || deadline.isExpired()) {
+      return;
+    }
+
+    const hasPending = (): boolean => {
+      for (const entry of frames.values()) {
+        if (!entry.settled) return true;
+      }
+      return false;
+    };
+
+    if (hasPending()) {
+      await new Promise<void>((resolve, reject) => {
+        let finished = false;
+        let timer = 0;
+        let stopDeadline = (): void => {};
+        let stopAbort = (): void => {};
+
+        const finish = (aborted: boolean): void => {
+          if (finished) return;
+          finished = true;
+          waiters.delete(onAllSettled);
+          if (timer) {
+            content.win.clearTimeout(timer);
+            timer = 0;
+          }
+          stopDeadline();
+          stopAbort();
+          if (aborted) {
+            reject(createAbortError("Static export aborted"));
+          } else {
+            resolve();
+          }
+        };
+
+        const onAllSettled = (): void => finish(false);
+
+        stopDeadline = deadline.onExpire(() => finish(false));
+        stopAbort = onAbort(() => finish(true));
+        if (finished) return;
+        if (!hasPending()) {
+          finish(false);
+          return;
+        }
+        waiters.add(onAllSettled);
+        timer = content.win.setTimeout(() => {
+          timer = 0;
+          finish(false);
+        }, WEB_FRAME_LOAD_TIMEOUT_MS);
+      });
+    }
+
+    if (isAborted()) {
+      throw createAbortError("Static export aborted");
+    }
+    let anyLoaded = false;
+    for (const entry of frames.values()) {
+      if (entry.loaded) {
+        anyLoaded = true;
+        break;
+      }
+    }
+    if (anyLoaded && !deadline.isExpired()) {
+      await waitDelay(WEB_FRAME_SETTLE_MS, deadline, onAbort, isAborted);
+    }
+  };
+
+  const dispose = (): void => {
+    if (disposed) {
+      return;
+    }
+    disposed = true;
+    observer?.disconnect();
+    observer = null;
+    waiters.clear();
+    for (const entry of frames.values()) {
+      entry.detach();
+    }
+    frames.clear();
+  };
+
+  return { scan, wait, dispose };
 }
 
 /** Splits only top-level lists adjacent to surviving floats so items past the float bottom regain full width. */

@@ -262,10 +262,13 @@ test("HTML sections spanning closers, adjacent layouts and trailing prose keep e
 });
 
 test("static export renders web links without starting external frames or native provider rendering", async () => {
-  const links: string[] = [];
+  const links: Array<{ target: string; card: boolean }> = [];
+  const addedClasses: string[] = [];
   class Element {
     createDiv() { return new Element(); }
-    toggleClass() {} addClass() {} setCssProps() {}
+    toggleClass() {}
+    addClass(cls: string) { addedClasses.push(cls); }
+    setCssProps() {}
     querySelectorAll() { return []; }
   }
   const unexpected = () => { throw new Error('Static export must not load external content'); };
@@ -273,9 +276,153 @@ test("static export renders web links without starting external frames or native
     obsidian: { MarkdownRenderer: { render: unexpected } }, '../format/v2.ts': format, '../layout/model.ts': models, '../layout/rowGeometry.ts': rowGeometry,
     '../layout/viewProjection.ts': {}, '../markdown/textColumns.ts': {}, './crossrefView.ts': {},
     './media.ts': { resolveMedia: () => null }, './mediaControls.ts': {}, './videoSource.ts': {}, './messages.ts': {}, './excalidraw.ts': {}, './pdfRegion.ts': {},
-    './webEmbed.ts': { renderWebFrame: unexpected, renderWebLink: (_el: unknown, embed: format.V2Embed) => links.push(embed.target) },
+    './webEmbed.ts': {
+      renderWebFrame: unexpected,
+      renderWebLink: (_el: unknown, embed: format.V2Embed, opts?: { card?: boolean }) => links.push({ target: embed.target, card: Boolean(opts?.card) }),
+    },
   });
   const block = blockOf(youtube + '\n' + native, [{ items: 2 }]);
   module.renderLayout(new Element(), { app: {}, sourcePath: 'note.md', model: modelFromBlock(block), editable: false, warning: null, staticExport: true });
   assert.equal(links.length, 2);
+  assert.equal(links.every((entry) => entry.card), true);
+  assert.ok(addedClasses.includes('vml-item__web--card'));
+});
+
+test("renderWebLink card mode renders title, arrow, and cleaned domain; renderWebFrame eager mode overrides lazy loading", async () => {
+  interface StubNode {
+    tag: string;
+    cls?: string;
+    text?: string;
+    attr?: Record<string, string>;
+    children: StubNode[];
+    createEl(tag: string, info?: { cls?: string; text?: string; attr?: Record<string, string> }): StubNode;
+    createDiv(info?: { cls?: string; text?: string; attr?: Record<string, string> }): StubNode;
+    createSpan(info?: { cls?: string; text?: string; attr?: Record<string, string> }): StubNode;
+  }
+  const makeNode = (tag: string, info?: { cls?: string; text?: string; attr?: Record<string, string> }): StubNode => {
+    const node: StubNode = {
+      tag,
+      cls: info?.cls,
+      text: info?.text,
+      attr: info?.attr,
+      children: [],
+      createEl(childTag, childInfo) {
+        const child = makeNode(childTag, childInfo);
+        node.children.push(child);
+        return child;
+      },
+      createDiv(childInfo) { return node.createEl('div', childInfo); },
+      createSpan(childInfo) { return node.createEl('span', childInfo); },
+    };
+    return node;
+  };
+
+  let isolated = 0;
+  const module = await mockedModule<{
+    renderWebFrame(el: unknown, embed: unknown, opts?: { eager?: boolean; interactive?: boolean }): void;
+    renderWebLink(el: unknown, embed: unknown, opts?: { card?: boolean }): void;
+  }>(new URL('../src/view/webEmbed.ts', import.meta.url), {
+    '../format/webEmbed.ts': { parseWebFrame },
+    './mediaControls.ts': { isolateMediaControls() { isolated += 1; } },
+    './messages.ts': { t: () => 'Web embed' },
+  }, { URL });
+
+  // Card mode with explicit title + URL
+  const host1 = makeNode('div');
+  const ytEmbed = readStandaloneWebFrame(youtube.split('\n'), 0)!;
+  module.renderWebLink(host1, ytEmbed, { card: true });
+  const card1 = host1.children[0];
+  assert.equal(card1.tag, 'a');
+  assert.equal(card1.cls, 'vml-web-card');
+  assert.equal(card1.attr?.href, ytEmbed.target);
+  assert.equal(card1.children[0].cls, 'vml-web-card__header');
+  assert.equal(card1.children[0].children[0].text, 'YouTube API example');
+  assert.equal(card1.children[0].children[1].text, '↗');
+  assert.equal(card1.children[1].cls, 'vml-web-card__meta');
+  assert.equal(card1.children[1].text, 'youtube.com');
+
+  // Card mode without explicit title falls back to host as title and keeps display URL in meta.
+  const host1b = makeNode('div');
+  const mapEmbed = readStandaloneWebFrame(map.split('\n'), 0)!;
+  module.renderWebLink(host1b, mapEmbed, { card: true });
+  const card1b = host1b.children[0];
+  assert.equal(card1b.children[0].children[0].text, 'openstreetmap.org');
+  assert.ok(card1b.children[1].text?.startsWith('openstreetmap.org/export/embed.html'));
+
+  // Eager + non-interactive frame overrides loading="lazy" and skips pointer isolation.
+  const host2 = makeNode('div');
+  const lazyMap = '<iframe src="https://www.openstreetmap.org/export/embed.html?bbox=0,0,1,1" title="Lazy map" loading="lazy"></iframe>';
+  module.renderWebFrame(host2, readStandaloneWebFrame([lazyMap], 0)!, { eager: true, interactive: false });
+  assert.equal(host2.children[0].tag, 'iframe');
+  assert.equal(host2.children[0].attr?.loading, 'eager');
+  assert.equal(isolated, 0);
+});
+
+test("static export with renderWebEmbeds renders eager iframes and native markdown embeds without toolbar", async () => {
+  const frames: Array<{ target: string; eager?: boolean; interactive?: boolean }> = [];
+  const markdownCalls: string[] = [];
+  const createdClasses: string[] = [];
+  const lazyFrame = {
+    loading: 'lazy',
+    getAttribute(name: string) { return name === 'loading' ? this.loading : null; },
+    setAttribute(name: string, value: string) { if (name === 'loading') this.loading = value; },
+  };
+  class Element {
+    createDiv(info?: { cls?: string }) {
+      if (info?.cls) createdClasses.push(info.cls);
+      return new Element();
+    }
+    toggleClass() {}
+    addClass() {}
+    setCssProps() {}
+    dispatchEvent() {}
+    win = { Event };
+    querySelectorAll(sel: string) { return sel === 'iframe' ? [lazyFrame] : []; }
+  }
+  const child = { register() {} };
+  const tasks: Promise<void>[] = [];
+  const module = await mockedModule<{ renderLayout(el: unknown, options: unknown): void }>(new URL('../src/view/layoutView.ts', import.meta.url), {
+    obsidian: {
+      MarkdownRenderer: {
+        async render(_app: unknown, md: string) { markdownCalls.push(md); },
+      },
+    },
+    '../format/v2.ts': format,
+    '../layout/model.ts': models,
+    '../layout/rowGeometry.ts': rowGeometry,
+    '../layout/viewProjection.ts': {},
+    '../markdown/textColumns.ts': {},
+    './crossrefView.ts': { numbered: (md: string) => md, markCaptions() {} },
+    './media.ts': { resolveMedia: () => null },
+    './mediaControls.ts': {},
+    './videoSource.ts': {},
+    './messages.ts': {},
+    './excalidraw.ts': {},
+    './pdfRegion.ts': {},
+    './webEmbed.ts': {
+      renderWebFrame: (_el: unknown, embed: format.V2Embed, opts?: { eager?: boolean; interactive?: boolean }) => {
+        frames.push({ target: embed.target, eager: opts?.eager, interactive: opts?.interactive });
+      },
+      renderWebLink: () => { throw new Error('Should not render link card or toolbar when renderWebEmbeds is true'); },
+    },
+  });
+  const block = blockOf(youtube + '\n' + native, [{ items: 2 }]);
+  module.renderLayout(new Element(), {
+    app: {},
+    sourcePath: 'note.md',
+    model: modelFromBlock(block),
+    editable: false,
+    warning: null,
+    component: child,
+    renderTasks: tasks,
+    staticExport: true,
+    renderWebEmbeds: true,
+  });
+  await Promise.all(tasks);
+  assert.equal(frames.length, 1);
+  assert.equal(frames[0].eager, true);
+  assert.equal(frames[0].interactive, false);
+  assert.deepEqual(markdownCalls, [native]);
+  assert.equal(lazyFrame.loading, 'eager');
+  assert.equal(createdClasses.includes('vml-web-toolbar'), false);
 });

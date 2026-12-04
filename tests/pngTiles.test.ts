@@ -10,7 +10,11 @@ import {
   computeHorizontalCrop,
   computeTileCopySlice,
   cssToPx,
+  deriveExternalPartPaths,
+  dirnameOfFsPath,
+  ensurePngExtension,
   intersectSliceWithPart,
+  joinFsPath,
   planPngParts,
   planTileScrollPositions,
   rgbToCss,
@@ -277,4 +281,43 @@ test("sentinel palette produces distinct non-gray colors and tolerance check rej
       assert.equal(colorsMatchWithinTolerance([gray, gray, gray], seen[i]), false);
     }
   }
+});
+
+test("external PNG path helpers handle Windows/POSIX paths, extensions, and multi-part numbering", () => {
+  assert.equal(ensurePngExtension("C:\\Exports\\Note"), "C:\\Exports\\Note.png");
+  assert.equal(ensurePngExtension("C:\\Exports\\Note.png"), "C:\\Exports\\Note.png");
+  assert.equal(ensurePngExtension("/tmp/Note.PNG"), "/tmp/Note.PNG");
+  assert.equal(ensurePngExtension("   "), "");
+
+  assert.equal(dirnameOfFsPath("C:\\Exports\\sub\\Note.png"), "C:\\Exports\\sub");
+  assert.equal(dirnameOfFsPath("C:\\Note.png"), "C:");
+  assert.equal(dirnameOfFsPath("/tmp/exports/Note.png"), "/tmp/exports");
+  assert.equal(dirnameOfFsPath("/Note.png"), "/");
+  assert.equal(dirnameOfFsPath("Note.png"), undefined);
+
+  assert.equal(joinFsPath("C:\\Exports\\", "Note.png"), "C:\\Exports\\Note.png");
+  assert.equal(joinFsPath("C:", "Note.png"), "C:\\Note.png");
+  assert.equal(joinFsPath("/tmp/exports/", "Note.png"), "/tmp/exports/Note.png");
+  assert.equal(joinFsPath("/", "Note.png"), "/Note.png");
+  assert.equal(joinFsPath("", "Note.png"), "Note.png");
+
+  assert.deepEqual(deriveExternalPartPaths("C:\\Exports\\Note", 1), ["C:\\Exports\\Note.png"]);
+  assert.deepEqual(deriveExternalPartPaths("C:\\Exports\\Note.png", 2), [
+    "C:\\Exports\\Note-001.png",
+    "C:\\Exports\\Note-002.png",
+  ]);
+  assert.deepEqual(deriveExternalPartPaths("C:\\Exports\\Note.png", 2, 2), [
+    "C:\\Exports\\Note 2-001.png",
+    "C:\\Exports\\Note 2-002.png",
+  ]);
+  assert.deepEqual(deriveExternalPartPaths("/tmp/Shot.PNG", 2), [
+    "/tmp/Shot-001.PNG",
+    "/tmp/Shot-002.PNG",
+  ]);
+  const thousand = deriveExternalPartPaths("/tmp/Tall.png", 1000);
+  assert.equal(thousand.length, 1000);
+  assert.equal(thousand[0], "/tmp/Tall-0001.png");
+  assert.equal(thousand[999], "/tmp/Tall-1000.png");
+  assert.deepEqual(deriveExternalPartPaths("", 2), []);
+  assert.deepEqual(deriveExternalPartPaths("/tmp/Tall.png", 0), []);
 });

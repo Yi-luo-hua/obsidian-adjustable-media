@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import * as pngTilesMod from "../src/desktop/pngTiles.ts";
 import * as editorInfoMod from "../src/editor/editorInfo.ts";
 import type { StaticExportHandle, StaticExportRequest } from "../src/export/contract.ts";
 import * as paperPresetsMod from "../src/export/paperPresets.ts";
+import * as pngSettingsMod from "../src/export/pngSettings.ts";
 import * as sourcePlanMod from "../src/export/sourcePlan.ts";
 import * as floatOrderMod from "../src/layout/floatOrder.ts";
 import * as modelMod from "../src/layout/model.ts";
@@ -13,11 +15,21 @@ import type { PrintPaginationReport } from "../src/view/printPagination.ts";
 import type {
   PrintPreviewModalOptions,
   PrintPreviewSnapshot,
+  RegisterPrintPreviewOptions,
 } from "../src/view/printPreviewModal.ts";
 import { mockedModule } from "./support/mockedModule.ts";
 
 interface FakeWin {
-  getComputedStyle: (el: PreviewDom) => { display: string; fontSize: string; lineHeight: string; direction: string };
+  devicePixelRatio: number;
+  innerWidth: number;
+  getComputedStyle: (el: PreviewDom) => {
+    display: string;
+    fontSize: string;
+    lineHeight: string;
+    direction: string;
+    paddingLeft: string;
+    paddingRight: string;
+  };
   setTimeout: (callback: () => void, ms: number) => number;
   clearTimeout: (id: number) => void;
   timers: Map<number, { callback: () => void; ms: number }>;
@@ -73,11 +85,14 @@ class PreviewDom {
   fontSize = "16px";
   lineHeight = "24px";
   direction = "ltr";
+  paddingLeft = "0px";
+  paddingRight = "0px";
   isConnected = true;
   clientWidthValue = 0;
   scrollWidthValue = 0;
   offsetWidthValue = 0;
   offsetHeightValue = 0;
+  scrollHeightValue = 0;
   rect: { width: number; height: number } | ((el: PreviewDom) => { width: number; height: number }) = (el) => {
     const cssWidth = parseFloat(el.props["--vml-preview-width"] ?? "");
     const width = Number.isFinite(cssWidth) && cssWidth > 0 ? cssWidth : (el.offsetWidthValue || 800);
@@ -127,6 +142,10 @@ class PreviewDom {
 
   get offsetHeight(): number {
     return this.offsetHeightValue;
+  }
+
+  get scrollHeight(): number {
+    return this.scrollHeightValue || this.offsetHeightValue;
   }
 
   getBoundingClientRect(): { width: number; height: number } {
@@ -341,6 +360,8 @@ function createFakeWin(rtlBody = false): { win: FakeWin; doc: FakeDoc } {
   }
 
   const win: FakeWin = {
+    devicePixelRatio: 1,
+    innerWidth: 1600,
     timers,
     resizeObservers,
     ResizeObserver: TrackedResizeObserver,
@@ -350,6 +371,8 @@ function createFakeWin(rtlBody = false): { win: FakeWin; doc: FakeDoc } {
         fontSize: el.fontSize,
         lineHeight: el.lineHeight,
         direction: el.direction,
+        paddingLeft: el.paddingLeft,
+        paddingRight: el.paddingRight,
       };
     },
     setTimeout(callback: () => void, ms: number) {
@@ -456,7 +479,7 @@ interface PrintPreviewModule {
     open(): void;
     close(): void;
   };
-  registerPrintPreviewCommand(plugin: unknown, options?: Pick<PrintPreviewModalOptions, "renderPreview">): void;
+  registerPrintPreviewCommand(plugin: unknown, options?: RegisterPrintPreviewOptions): void;
 }
 
 const flushMicrotasks = async (): Promise<void> => {
@@ -469,11 +492,14 @@ async function loadPrintPreviewModule(
   win: FakeWin,
   doc: FakeDoc,
   staticExportOverride?: Record<string, unknown>,
+  commandsOverride?: { hasPdfCommand?: boolean; executed?: string[]; executeResult?: boolean },
 ): Promise<{
   mod: PrintPreviewModule;
   openedModals: Array<{ close(): void; modalEl: PreviewDom; contentEl: PreviewDom }>;
+  notices: string[];
 }> {
   const openedModals: Array<{ close(): void; modalEl: PreviewDom; contentEl: PreviewDom }> = [];
+  const notices: string[] = [];
 
   class FakeModal {
     app: unknown;
@@ -511,13 +537,28 @@ async function loadPrintPreviewModule(
       obsidian: {
         MarkdownView: FakeMarkdownView,
         Modal: FakeModal,
+        Notice: class {
+          constructor(msg: string) {
+            notices.push(msg);
+          }
+        },
       },
+      "../desktop/pngTiles.ts": pngTilesMod,
       "../editor/editorInfo.ts": editorInfoMod,
       "../export/paperPresets.ts": paperPresetsMod,
+      "../export/pngSettings.ts": pngSettingsMod,
       "../export/sourcePlan.ts": sourcePlanMod,
       "./messages.ts": {
         t: (key: string, values: Record<string, string> = {}) =>
           `${key}${Object.keys(values).length ? `:${JSON.stringify(values)}` : ""}`,
+      },
+      "./obsidianInternals.ts": {
+        hasCommand: (_app: unknown, id: string) =>
+          Boolean(commandsOverride?.hasPdfCommand && id === "workspace:export-pdf"),
+        executeCommand: (_app: unknown, id: string) => {
+          commandsOverride?.executed?.push(id);
+          return commandsOverride?.executeResult ?? true;
+        },
       },
       "./staticExport.ts": staticExportOverride ?? {
         renderPrintPreviewStaticExport: () => ({ ready: Promise.resolve(), dispose() {} }),
@@ -531,7 +572,7 @@ async function loadPrintPreviewModule(
     },
   );
 
-  return { mod, openedModals };
+  return { mod, openedModals, notices };
 }
 
 test("capturePrintPreviewSnapshot freezes source/reading snapshots, cssclasses, RTL, and never mutates notes", async () => {
@@ -620,7 +661,7 @@ test("preset changes dispose previous handle, render fresh in paged mode, and ig
       reject = rej;
     });
     const host = request.container as unknown as PreviewDom;
-    const zoomWrap = host.parentElement?.parentElement;
+    const zoomWrap = host.parentElement?.parentElement?.parentElement;
     const staticRoot = host.createDiv({ cls: "vml-static-content vml-static-paged vml-print-content" });
     staticRoot.offsetHeightValue = 2500;
 
@@ -658,29 +699,35 @@ test("preset changes dispose previous handle, render fresh in paged mode, and ig
   );
 
   modal.open();
-  assert.equal(calls.length, 1);
+  assert.equal(Number(calls.length), 1);
   assert.equal(calls[0].request.mode, "paged");
   assert.equal(calls[0].measuringDuringCall, true, "zoom wrap must disable transform while measuring");
 
   const sheet = modal.contentEl.querySelector(".vml-print-preview__sheet")!;
+  const scaleBox = modal.contentEl.querySelector(".vml-print-preview__scale-box")!;
   const zoomWrap = modal.contentEl.querySelector(".vml-print-preview__zoom-wrap")!;
   const viewport = modal.contentEl.querySelector(".vml-print-preview__viewport")!;
-  viewport.clientWidthValue = 500;
+  viewport.clientWidthValue = 520;
+  viewport.paddingLeft = "10px";
+  viewport.paddingRight = "10px";
 
   assert.equal(sheet.hasClass("custom-cls"), true);
   assert.equal(sheet.getAttribute("dir"), "rtl");
-  assert.equal(sheet.props["--vml-preview-width"], "718.11px");
-  assert.equal(sheet.props["--vml-preview-page-height"], "1046.93px");
+  assert.equal(sheet.props["--vml-preview-paper-width"], "793.7px");
+  assert.equal(sheet.props["--vml-preview-pad-x"], "38.4px");
+  assert.equal(sheet.props["--vml-preview-width"], "716.9px");
+  assert.equal(sheet.props["--vml-preview-page-height"], "1045.72px");
 
   // Switch to Landscape while render #1 is STILL IN FLIGHT!
   const landscapeBtn = modal.contentEl.querySelectorAll(".vml-print-preview__seg-btn")[1];
   landscapeBtn.emit("click");
 
-  assert.equal(calls.length, 2, "switching orientation must start a fresh render");
+  assert.equal(Number(calls.length), 2, "switching orientation must start a fresh render");
   assert.equal(calls[0].disposed, 1, "previous in-flight handle must be disposed immediately");
   assert.equal(calls[0].abortedAtDispose, true, "previous signal must be aborted");
-  assert.equal(sheet.props["--vml-preview-width"], "1046.93px");
-  assert.equal(sheet.props["--vml-preview-page-height"], "718.11px");
+  assert.equal(sheet.props["--vml-preview-paper-width"], "1122.52px");
+  assert.equal(sheet.props["--vml-preview-width"], "1045.72px");
+  assert.equal(sheet.props["--vml-preview-page-height"], "716.9px");
 
   // Stale render #1 tries to report downgrades and resolve AFTER render #2 started -> must be ignored!
   const staleBlock = new PreviewDom("div", win, doc);
@@ -694,7 +741,7 @@ test("preset changes dispose previous handle, render fresh in paged mode, and ig
   calls[0].resolve();
   await flushMicrotasks();
 
-  // Render #2 finishes cleanly with zero downgrades.
+  // Render #2 finishes cleanly with zero downgrades -> summary hides cleanly when PDF handoff is absent.
   calls[1].onPagination?.({
     totalLayouts: 0,
     unfloated: [],
@@ -708,47 +755,49 @@ test("preset changes dispose previous handle, render fresh in paged mode, and ig
   assert.equal(zoomWrap.hasClass("vml-print-preview--measuring"), false);
   const summary = modal.contentEl.querySelector(".vml-print-preview__summary")!;
   assert.equal(summary.querySelectorAll(".vml-print-preview__pill").length, 0, "stale render #1 pills must not appear");
-  assert.ok(summary.querySelector(".vml-print-preview__badge--clean"));
+  assert.equal(summary.hasClass("vml-print-preview--hidden"), true);
 
-  // Guides calculated from contentHeight=2500 and landscape pageHeight=718.11 -> 3 guide lines (718.11, 1436.22, 2154.33).
+  // Guides auto-display for multi-page content (2500 / 716.9 -> 3 guide lines).
   const guides = modal.contentEl.querySelectorAll(".vml-print-preview__guide-line");
   assert.equal(guides.length, 3);
 
-  // Toggling page guides hides overlay WITHOUT triggering a re-render.
-  const guidesCheckbox = modal.contentEl.querySelector(".vml-print-preview__checkbox")!;
-  guidesCheckbox.checked = false;
-  guidesCheckbox.emit("change");
-  assert.equal(calls.length, 2);
-  assert.equal(modal.contentEl.querySelector(".vml-print-preview__guides")!.hasClass("vml-print-preview--hidden"), true);
-
-  // Presentation zoom fits narrow viewport WITHOUT altering --vml-preview-width or re-rendering.
+  // Presentation zoom fits narrow viewport using real content box (520 - 20 = 500px) WITHOUT re-rendering.
   const zoomBefore = Number(zoomWrap.props["--vml-preview-zoom"]);
-  assert.ok(zoomBefore > 0 && zoomBefore < 1, `expected zoom < 1 for 500px viewport vs 1047px sheet, got ${zoomBefore}`);
+  assert.ok(Math.abs(zoomBefore - 500 / 1122.52) < 1e-4, `expected content-box fit zoom ~0.445, got ${zoomBefore}`);
   viewport.clientWidthValue = 1600;
   win.resizeObservers[0].trigger();
-  assert.equal(calls.length, 2, "ResizeObserver must never re-render static export");
+  assert.equal(Number(calls.length), 2, "ResizeObserver must never re-render static export");
   assert.equal(zoomWrap.props["--vml-preview-zoom"], "1");
-  assert.equal(sheet.props["--vml-preview-width"], "1046.93px", "measured printable width must remain untouched");
+  assert.equal(sheet.props["--vml-preview-width"], "1045.72px", "measured printable width must remain untouched");
 
-  // Switch to Custom paper and commit a clamped width (200 -> clamped to 320).
+  // Switching margin default -> none keeps paper width fixed (1122.52px), clears padding to 0px, widens printable width.
   const selects = modal.contentEl.querySelectorAll("select");
-  const paperSelect = selects[0];
   const marginSelect = selects[1];
-  const scaleSelect = selects[2];
-  paperSelect.value = "custom";
-  paperSelect.emit("change");
-  assert.equal(calls.length, 3);
+  marginSelect.value = "none";
+  marginSelect.emit("change");
+  assert.equal(Number(calls.length), 3);
   assert.equal(calls[1].disposed, 1);
-  assert.equal(marginSelect.disabled, true);
-  assert.equal(scaleSelect.disabled, true);
-  assert.equal(sheet.props["--vml-preview-width"], "700px");
+  assert.equal(sheet.props["--vml-preview-paper-width"], "1122.52px");
+  assert.equal(sheet.props["--vml-preview-pad-x"], "0px");
+  assert.equal(sheet.props["--vml-preview-width"], "1122.52px");
 
-  const customInput = modal.contentEl.querySelector(".vml-print-preview__number-input")!;
-  customInput.value = "200";
-  customInput.emit("change");
-  assert.equal(customInput.value, "320");
-  assert.equal(calls.length, 4);
-  assert.equal(sheet.props["--vml-preview-width"], "320px");
+  // Scale slider: dragging (`input`) updates label + fill ratio WITHOUT re-rendering; releasing (`change`) re-renders at 50% scale.
+  const scaleSlider = modal.contentEl.querySelector(".vml-print-preview__scale-slider")!;
+  const scaleValue = modal.contentEl.querySelector(".vml-print-preview__scale-value")!;
+  assert.equal(scaleSlider.props["--slider-fill-ratio"], "1");
+  scaleSlider.value = "50";
+  scaleSlider.emit("input");
+  assert.equal(scaleValue.text, "50%");
+  assert.ok(Math.abs(Number(scaleSlider.props["--slider-fill-ratio"]) - 40 / 90) < 1e-6);
+  assert.equal(Number(calls.length), 3, "dragging slider must not thrash static renders");
+  scaleSlider.emit("change");
+  assert.equal(Number(calls.length), 4);
+  assert.equal(sheet.props["--vml-preview-paper-width"], "1122.52px", "paper width stays fixed when scaling");
+  assert.equal(sheet.props["--vml-preview-content-scale"], "0.5");
+  assert.equal(sheet.props["--vml-preview-width"], "2245.04px");
+  calls[3].resolve();
+  await flushMicrotasks();
+  assert.equal(scaleBox.props["--vml-preview-scaled-height"], "1250px");
 
   // onClose() disposes active handle and disconnects ResizeObserver.
   modal.close();
@@ -1052,7 +1101,7 @@ test("cascade-unfloated companion floats appear in unfloated (not kept), and flo
   assert.equal(resolved.kept.length, 0, "cascade-unfloated float must not remain in kept");
   handle.dispose();
 
-  // Ordinary flow-text block alone produces zero downgrades -> clean badge in modal summary.
+  // Ordinary flow-text block alone produces zero downgrades -> quiet hidden summary when PDF handoff is absent.
   const { mod } = await loadPrintPreviewModule(win, doc);
   const flowOnlyModal = new mod.PrintPreviewModal(
     {},
@@ -1075,7 +1124,7 @@ test("cascade-unfloated companion floats appear in unfloated (not kept), and flo
   flowOnlyModal.open();
   await flushMicrotasks();
   const summary = flowOnlyModal.contentEl.querySelector(".vml-print-preview__summary")!;
-  assert.ok(summary.querySelector(".vml-print-preview__badge--clean"));
+  assert.equal(summary.hasClass("vml-print-preview--hidden"), true);
   assert.equal(summary.querySelectorAll(".vml-print-preview__pill").length, 0);
   flowOnlyModal.close();
 });
@@ -1089,9 +1138,16 @@ test("registerPrintPreviewCommand works without desktop gate, has no default hot
   let activeView: FakeMarkdownView | null = null;
   let noteMutations = 0;
 
+  const workspaceEvents = new Map<string, Array<(...args: unknown[]) => void>>();
   const app = {
     workspace: {
       getActiveViewOfType: () => activeView,
+      on(name: string, cb: (...args: unknown[]) => void) {
+        const list = workspaceEvents.get(name) ?? [];
+        list.push(cb);
+        workspaceEvents.set(name, list);
+        return { name, cb };
+      },
     },
     metadataCache: {
       getFileCache: () => null,
@@ -1102,10 +1158,14 @@ test("registerPrintPreviewCommand works without desktop gate, has no default hot
     },
   };
 
+  const registeredEvents: unknown[] = [];
   const plugin = {
     app,
     register(cb: () => void) {
       unloadCallbacks.push(cb);
+    },
+    registerEvent(ref: unknown) {
+      registeredEvents.push(ref);
     },
     addCommand(cmd: { id: string; name: string; hotkeys?: unknown; checkCallback?: (checking: boolean) => boolean }) {
       registeredCommands.push(cmd);
@@ -1141,9 +1201,38 @@ test("registerPrintPreviewCommand works without desktop gate, has no default hot
   assert.equal(cmd.checkCallback?.(false), true);
   assert.equal(openedModals.length, 1);
 
+  // Note "..." file-menu entry opens preview modal for matching MarkdownView leaf and skips unrelated files.
+  assert.equal(registeredEvents.length, 1);
+  const fileMenuListeners = workspaceEvents.get("file-menu") ?? [];
+  assert.equal(fileMenuListeners.length, 1);
+  const menuItems: Array<{ title?: string; icon?: string; section?: string; click?: () => void }> = [];
+  const fakeMenu = {
+    addItem(fn: (item: unknown) => unknown) {
+      const entry: { title?: string; icon?: string; section?: string; click?: () => void } = {};
+      const builder = {
+        setTitle(t: string) { entry.title = t; return builder; },
+        setIcon(i: string) { entry.icon = i; return builder; },
+        setSection(s: string) { entry.section = s; return builder; },
+        onClick(cb: () => void) { entry.click = cb; return builder; },
+      };
+      fn(builder);
+      menuItems.push(entry);
+      return fakeMenu;
+    },
+  };
+  fileMenuListeners[0](fakeMenu, { path: "Other.md" }, "more-options", { view: activeView });
+  assert.equal(menuItems.length, 0);
+  fileMenuListeners[0](fakeMenu, { path: "Note.md" }, "more-options", { view: activeView });
+  assert.equal(menuItems.length, 1);
+  assert.equal(menuItems[0].title, "menuExportPreview");
+  assert.equal(menuItems[0].section, "action");
+  menuItems[0].click?.();
+  assert.equal(openedModals.length, 2);
+  assert.equal(disposeCount, 1, "opening from menu closes previous modal cleanly");
+
   // Plugin unload closes the active modal and disposes its active static export handle!
   for (const cb of unloadCallbacks) cb();
-  assert.equal(disposeCount, 1);
+  assert.equal(disposeCount, 2);
   assert.equal(cmd.checkCallback?.(true), false, "command disabled after plugin unload");
   assert.equal(noteMutations, 0);
 });
@@ -1175,4 +1264,210 @@ test("empty or frontmatter-only note displays empty state without invoking stati
   const status = modal.contentEl.querySelector(".vml-print-preview__status");
   assert.equal(status?.text, "printPreviewEmpty");
   modal.close();
+});
+
+test("unified export preview modal switches between PNG continuous and PDF paged tabs with export handoffs", async () => {
+  const { win, doc } = createFakeWin();
+  win.devicePixelRatio = 1.875;
+  win.innerWidth = 1800;
+  const { mod } = await loadPrintPreviewModule(win, doc);
+
+  const requests: StaticExportRequest[] = [];
+  let disposed = 0;
+  const renderPreview = (_app: unknown, request: StaticExportRequest): StaticExportHandle => {
+    requests.push(request);
+    const host = request.container as unknown as PreviewDom;
+    const sheet = host.parentElement!.parentElement!;
+    const root = host.createDiv({
+      cls: request.mode === "continuous"
+        ? "vml-static-content vml-static-continuous"
+        : "vml-static-content vml-static-paged vml-print-content",
+    });
+    // Tall note: 10,600 CSS px @ 1.875x = 19,875px -> 2 parts at 800 CSS px width (1500px wide, 16M pixel budget).
+    root.offsetHeightValue = 10536;
+    sheet.offsetHeightValue = 10600;
+    return {
+      ready: Promise.resolve(),
+      dispose() {
+        disposed += 1;
+        root.remove();
+      },
+    };
+  };
+
+  const pngExports: Array<{ settings: pngSettingsMod.ExportPngSettings; state: pngSettingsMod.ExportPngModalState }> = [];
+  let pdfExports = 0;
+  const modal = new mod.PrintPreviewModal(
+    {},
+    {
+      source: "First line\nSelected excerpt\nLast line",
+      range: { from: { line: 1, ch: 0 }, to: { line: 1, ch: 16 } },
+      sourcePath: "Long.md",
+      cssClasses: [],
+      isRtl: false,
+      title: "Long",
+    },
+    {
+      initialTab: "png",
+      renderPreview,
+      onExportPng: (settings, state) => pngExports.push({ settings, state }),
+      onExportPdf: () => { pdfExports += 1; },
+    },
+  );
+
+  modal.open();
+  await flushMicrotasks();
+
+  // Opens directly on PNG tab rendering continuous mode with live web embeds, selection range, auto split guide, and single-line summary.
+  assert.equal(Number(requests.length), 1);
+  assert.equal(requests[0].mode, "continuous");
+  assert.equal(requests[0].renderWebEmbeds, true);
+  assert.deepEqual(requests[0].range, { from: { line: 1, ch: 0 }, to: { line: 1, ch: 16 } });
+  const sheet = modal.contentEl.querySelector(".vml-print-preview__sheet")!;
+  assert.equal(sheet.hasClass("vml-print-preview__sheet--png"), true);
+  assert.equal(sheet.props["--vml-preview-paper-width"], "800px");
+  assert.equal(sheet.props["--vml-preview-pad-x"], "32px");
+  assert.equal(modal.contentEl.querySelectorAll(".vml-print-preview__guide-line--png").length, 1);
+  const summaryText = modal.contentEl.querySelector(".vml-print-preview__status")?.text ?? "";
+  assert.ok(summaryText.includes("exportPreviewPngSelectionPrefix"));
+  assert.ok(summaryText.includes("exportPreviewPngSummaryParts"));
+
+  // Changing destination does NOT re-render preview.
+  const pngToolbar = modal.contentEl.querySelector(".vml-print-preview__toolbar--png")!;
+  const pngSelects = pngToolbar.querySelectorAll("select");
+  const pngPadSelect = pngSelects[0];
+  const pngDestSelect = pngSelects[1];
+  pngDestSelect.value = "vault";
+  pngDestSelect.emit("change");
+  assert.equal(Number(requests.length), 1);
+
+  // Clicking quick width preset (1080), typing clamped custom width (2200 -> 1600), and changing padding re-render.
+  const presetBtns = pngToolbar.querySelectorAll(".vml-print-preview__preset-btn");
+  presetBtns[2].emit("click");
+  await flushMicrotasks();
+  assert.equal(Number(requests.length), 2);
+  assert.equal(sheet.props["--vml-preview-paper-width"], "1080px");
+
+  const widthInput = pngToolbar.querySelector(".vml-print-preview__png-width-input")!;
+  widthInput.value = "2200";
+  widthInput.emit("change");
+  await flushMicrotasks();
+  assert.equal(widthInput.value, "1600");
+  assert.equal(sheet.props["--vml-preview-paper-width"], "1600px");
+  assert.equal(Number(requests.length), 3);
+
+  pngPadSelect.value = "48";
+  pngPadSelect.emit("change");
+  await flushMicrotasks();
+  assert.equal(sheet.props["--vml-preview-pad-x"], "48px");
+  assert.equal(Number(requests.length), 4);
+
+  // Switch tab to PDF -> disposes continuous render and renders paged full-note preview (range stripped, offline web cards).
+  const modeBtns = modal.contentEl.querySelectorAll(".vml-print-preview__mode-btn");
+  modeBtns[0].emit("click");
+  await flushMicrotasks();
+  assert.equal(Number(requests.length), 5);
+  assert.equal(requests[4].mode, "paged");
+  assert.equal(requests[4].renderWebEmbeds, undefined);
+  assert.equal(requests[4].range, undefined);
+  assert.equal(sheet.hasClass("vml-print-preview__sheet--pdf"), true);
+  assert.equal(modal.contentEl.querySelector(".vml-print-preview__action-btn")?.text, "exportPreviewActionPdf");
+
+  // Switch back to PNG and click primary Export PNG button -> closes modal and invokes callback once.
+  modeBtns[1].emit("click");
+  await flushMicrotasks();
+  assert.equal(Number(requests.length), 6);
+  assert.equal(requests[5].mode, "continuous");
+  const actionBtn = modal.contentEl.querySelector(".vml-print-preview__action-btn")!;
+  assert.equal(actionBtn.text, "exportPreviewActionPng");
+  actionBtn.emit("click");
+  actionBtn.emit("click"); // double click ignored
+  assert.equal(pngExports.length, 1);
+  assert.equal(pdfExports, 0);
+  assert.deepEqual({ ...pngExports[0].settings }, { sheetWidthCss: 1600, padCss: 48, destination: "vault" });
+  assert.equal(disposed, 6);
+
+  // Opening on PDF tab and clicking primary Export PDF button closes modal and triggers onExportPdf once.
+  const pdfModal = new mod.PrintPreviewModal(
+    {},
+    {
+      source: "# PDF note",
+      sourcePath: "Pdf.md",
+      cssClasses: [],
+      isRtl: false,
+      title: "Pdf",
+    },
+    {
+      initialTab: "pdf",
+      renderPreview,
+      onExportPng: () => {},
+      onExportPdf: () => { pdfExports += 1; },
+    },
+  );
+  pdfModal.open();
+  await flushMicrotasks();
+  const pdfActionBtn = pdfModal.contentEl.querySelector(".vml-print-preview__action-btn")!;
+  pdfActionBtn.emit("click");
+  pdfActionBtn.emit("click");
+  assert.equal(pdfExports, 1);
+});
+
+test("registerPrintPreviewCommand activates source leaf before workspace:export-pdf and notifies on failure", async () => {
+  const { win, doc } = createFakeWin();
+  const executed: string[] = [];
+  const { mod, openedModals, notices } = await loadPrintPreviewModule(win, doc, undefined, {
+    hasPdfCommand: true,
+    executed,
+    executeResult: false,
+  });
+
+  const targetView = new FakeMarkdownView({
+    file: { path: "Note.md", basename: "Note" },
+    mode: "preview",
+    viewData: "# Hello",
+    win,
+    doc,
+  });
+  const otherView = new FakeMarkdownView({
+    file: { path: "Other.md", basename: "Other" },
+    mode: "preview",
+    viewData: "# Other",
+    win,
+    doc,
+  });
+  let activeView: FakeMarkdownView = targetView;
+  const targetLeaf = { view: targetView };
+  const activatedLeaves: unknown[] = [];
+
+  const commands: Array<{ checkCallback?: (checking: boolean) => boolean }> = [];
+  const plugin = {
+    app: {
+      workspace: {
+        getActiveViewOfType: () => activeView,
+        getLeavesOfType: () => [targetLeaf, { view: otherView }],
+        setActiveLeaf: (leaf: unknown) => { activatedLeaves.push(leaf); },
+        on: () => ({}),
+      },
+      metadataCache: { getFileCache: () => null },
+    },
+    register() {},
+    registerEvent() {},
+    addCommand(cmd: { checkCallback?: (checking: boolean) => boolean }) {
+      commands.push(cmd);
+    },
+  };
+
+  mod.registerPrintPreviewCommand(plugin, {
+    renderPreview: () => ({ ready: Promise.resolve(), dispose() {} }),
+  });
+  commands[0].checkCallback?.(false);
+  assert.equal(openedModals.length, 1);
+  // Simulate focus moving to another leaf before clicking PDF export handoff.
+  activeView = otherView;
+  const pdfBtn = openedModals[0].contentEl.querySelector(".vml-print-preview__action-btn");
+  assert.ok(pdfBtn && !pdfBtn.hasClass("vml-print-preview--hidden"));
+  pdfBtn.emit("click");
+  assert.deepEqual(activatedLeaves, [targetLeaf]);
+  assert.deepEqual(executed, ["workspace:export-pdf"]);
+  assert.equal(notices.at(-1), "exportPreviewPdfHandoffFailed");
 });

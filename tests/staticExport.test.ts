@@ -151,6 +151,10 @@ class ExportDom {
     return this.attributes[name] ?? null;
   }
 
+  setAttribute(name: string, value: string): void {
+    this.attributes[name] = value;
+  }
+
   appendChild(child: ExportDom): ExportDom {
     return this.insertBefore(child, null);
   }
@@ -380,6 +384,7 @@ async function createStaticHarness(options: StaticHarnessOptions = {}) {
   let lastMarkCaptions: { markdown: string; leadingContext?: string } | null = null;
   let lastLayoutOpts: Array<{
     staticExport?: boolean;
+    renderWebEmbeds?: boolean;
     waitForVideoFrames?: boolean;
     signal?: AbortSignal;
     effectiveSkip: number | null;
@@ -427,12 +432,14 @@ async function createStaticHarness(options: StaticHarnessOptions = {}) {
       effectiveSkip: number | null;
       renderTasks?: Promise<void>[];
       staticExport?: boolean;
+      renderWebEmbeds?: boolean;
       waitForVideoFrames?: boolean;
       signal?: AbortSignal;
       refs?: { index: crossrefMod.RefIndex; language: crossrefMod.RefLanguage };
     }) => {
       lastLayoutOpts.push({
         staticExport: opts.staticExport,
+        renderWebEmbeds: opts.renderWebEmbeds,
         waitForVideoFrames: opts.waitForVideoFrames,
         signal: opts.signal,
         effectiveSkip: opts.effectiveSkip,
@@ -1088,4 +1095,93 @@ test("layoutView waitForDiagram disconnects MutationObserver immediately on abor
   const liveVideo = liveSlot.querySelector("video")!;
   assert.equal(liveVideo.preload, "metadata");
   assert.equal(liveVideo.controls, true);
+});
+
+test("renderWebEmbeds promotes lazy iframes, waits for load + paint settle in capture mode, and caps hung frames", async () => {
+  // Case 1: Capture mode (renderWebEmbeds + waitForVideoFrames) waits for iframe load + 600ms settle delay.
+  let frame1: ExportDom | null = null;
+  const h1 = await createStaticHarness({
+    renderLayoutImpl(slot) {
+      const root = slot.createDiv({ cls: "vml-layout" });
+      frame1 = root.createEl("iframe", { attr: { src: "https://www.openstreetmap.org/export/embed.html", loading: "lazy" } });
+      return root;
+    },
+  });
+  let done1 = false;
+  const handle1 = h1.renderStaticExport({}, {
+    source: '<!-- vml -->\n<iframe src="https://www.openstreetmap.org/export/embed.html" loading="lazy"></iframe>\n<!-- /vml -->',
+    sourcePath: "note.md",
+    container: h1.container as unknown as HTMLElement,
+    mode: "continuous",
+    renderWebEmbeds: true,
+    waitForVideoFrames: true,
+    timeoutMs: 15000,
+  });
+  void handle1.ready.then(() => { done1 = true; });
+  await flushMicrotasks();
+
+  assert.equal(h1.lastLayoutOpts[0]?.renderWebEmbeds, true);
+  assert.equal(frame1!.getAttribute("loading"), "eager");
+  assert.equal(done1, false);
+  // Expect unified 15000ms deadline timer + 6000ms iframe load cap timer.
+  assert.deepEqual([...h1.win.timers.values()].map((t) => t.ms), [15000, 6000]);
+
+  frame1!.emit("load");
+  await flushMicrotasks();
+  // Load cap cleared, replaced by 600ms paint settle delay.
+  assert.equal(done1, false);
+  assert.deepEqual([...h1.win.timers.values()].map((t) => t.ms), [15000, 600]);
+
+  h1.win.flushTimers(600);
+  await handle1.ready;
+  assert.equal(done1, true);
+  assert.equal(h1.win.timers.size, 0);
+  assert.equal(frame1!.listeners.get("load")?.size ?? 0, 0);
+  assert.equal(frame1!.listeners.get("error")?.size ?? 0, 0);
+
+  // Case 2: Hung/blocked iframe caps cleanly at 6000ms without extra settle delay when nothing loaded.
+  const h2 = await createStaticHarness({
+    renderLayoutImpl(slot) {
+      const root = slot.createDiv({ cls: "vml-layout" });
+      root.createEl("iframe", { attr: { src: "https://blocked.example.com/embed" } });
+      return root;
+    },
+  });
+  let done2 = false;
+  const handle2 = h2.renderStaticExport({}, {
+    source: '<!-- vml -->\n<iframe src="https://blocked.example.com/embed"></iframe>\n<!-- /vml -->',
+    sourcePath: "note.md",
+    container: h2.container as unknown as HTMLElement,
+    mode: "continuous",
+    renderWebEmbeds: true,
+    waitForVideoFrames: true,
+    timeoutMs: 15000,
+  });
+  void handle2.ready.then(() => { done2 = true; });
+  await flushMicrotasks();
+  assert.equal(done2, false);
+  h2.win.flushTimers(6000);
+  await handle2.ready;
+  assert.equal(done2, true);
+  assert.equal(h2.win.timers.size, 0);
+
+  // Case 3: Preview mode (renderWebEmbeds: true, waitForVideoFrames: false) promotes lazy iframe and resolves immediately without blocking.
+  let frame3: ExportDom | null = null;
+  const h3 = await createStaticHarness({
+    renderLayoutImpl(slot) {
+      const root = slot.createDiv({ cls: "vml-layout" });
+      frame3 = root.createEl("iframe", { attr: { src: "https://www.openstreetmap.org/export/embed.html", loading: "lazy" } });
+      return root;
+    },
+  });
+  const handle3 = h3.renderStaticExport({}, {
+    source: '<!-- vml -->\n<iframe src="https://www.openstreetmap.org/export/embed.html" loading="lazy"></iframe>\n<!-- /vml -->',
+    sourcePath: "note.md",
+    container: h3.container as unknown as HTMLElement,
+    mode: "continuous",
+    renderWebEmbeds: true,
+  });
+  await handle3.ready;
+  assert.equal(frame3!.getAttribute("loading"), "eager");
+  assert.equal(h3.win.timers.size, 0);
 });

@@ -470,25 +470,113 @@ const MESSAGES = {
     zh: "预览纸面排版",
     en: "Preview print layout",
   },
+  menuExportPreview: {
+    zh: "导出预览…",
+    en: "Export preview…",
+  },
+  menuExportSelectionPng: {
+    zh: "将选区导出为 PNG…",
+    en: "Export selection as PNG…",
+  },
   printPreviewTitle: {
     zh: "纸面排版预览：{title}",
     en: "Print layout preview: {title}",
+  },
+  exportPreviewTitle: {
+    zh: "导出预览：{title}",
+    en: "Export preview: {title}",
+  },
+  exportPreviewTitleSelection: {
+    zh: "导出预览：{title}（选区）",
+    en: "Export preview: {title} (selection)",
+  },
+  exportPreviewTabPdf: {
+    zh: "PDF",
+    en: "PDF",
+  },
+  exportPreviewTabPng: {
+    zh: "PNG",
+    en: "PNG",
+  },
+  exportPreviewActionPdf: {
+    zh: "打开 Obsidian 的 PDF 导出…",
+    en: "Open Obsidian PDF export…",
+  },
+  exportPreviewActionPng: {
+    zh: "导出 PNG",
+    en: "Export PNG",
+  },
+  exportPreviewPdfHandoffFailed: {
+    zh: "未能打开 Obsidian 的 PDF 导出窗口，请从笔记菜单手动导出。",
+    en: "Could not open Obsidian's PDF export dialog. Use the note menu instead.",
+  },
+  exportPreviewPdfMatchHint: {
+    zh: "请在下一窗口选择相同设置：{paper} · {orientation} · {margin} · {scale}",
+    en: "Choose the same settings next: {paper} · {orientation} · {margin} · {scale}",
+  },
+  exportPreviewPngRendering: {
+    zh: "正在渲染 PNG 预览…",
+    en: "Rendering PNG preview…",
+  },
+  exportPreviewPngFailed: {
+    zh: "PNG 预览渲染失败，请重试。",
+    en: "Could not render PNG preview. Please try again.",
+  },
+  exportPreviewPngGuideLabel: {
+    zh: "第 {part} 张",
+    en: "Part {part}",
+  },
+  exportPreviewPngSelectionPrefix: {
+    zh: "仅选区",
+    en: "Selection",
+  },
+  exportPreviewPngSummarySingle: {
+    zh: "预计 {width} × {height} px",
+    en: "Est. {width} × {height} px",
+  },
+  exportPreviewPngSummaryParts: {
+    zh: "预计 {width} × {height} px · {count} 张",
+    en: "Est. {width} × {height} px · {count} parts",
+  },
+  exportPreviewPngClampedHint: {
+    zh: "受当前窗口宽度限制，实际按 {width} px 排版",
+    en: "Clamped to current window width ({width} px)",
+  },
+  exportPreviewDestShortDialog: {
+    zh: "选择保存位置…",
+    en: "Save dialog…",
+  },
+  exportPreviewDestShortVault: {
+    zh: "库内附件目录",
+    en: "Vault folder",
   },
   printPreviewPaper: {
     zh: "纸张",
     en: "Paper",
   },
+  printPreviewPaperA3: {
+    zh: "A3",
+    en: "A3",
+  },
   printPreviewPaperA4: {
-    zh: "A4（210 × 297 mm）",
-    en: "A4 (210 × 297 mm)",
+    zh: "A4",
+    en: "A4",
+  },
+  printPreviewPaperA5: {
+    zh: "A5",
+    en: "A5",
+  },
+  printPreviewPaperLegal: {
+    zh: "Legal",
+    en: "Legal",
   },
   printPreviewPaperLetter: {
-    zh: "Letter（8.5 × 11 in）",
-    en: "Letter (8.5 × 11 in)",
+    zh: "Letter",
+    en: "Letter",
   },
-  printPreviewPaperCustom: {
-    zh: "自定义宽度",
-    en: "Custom width",
+  printPreviewPaperTabloid: {
+    zh: "Tabloid",
+    en: "Tabloid",
   },
   printPreviewOrientation: {
     zh: "方向",
@@ -507,52 +595,24 @@ const MESSAGES = {
     en: "Margins",
   },
   printPreviewMarginDefault: {
-    zh: "默认（10 mm）",
-    en: "Default (10 mm)",
+    zh: "默认",
+    en: "Default",
+  },
+  printPreviewMarginSmall: {
+    zh: "小",
+    en: "Minimum",
   },
   printPreviewMarginNone: {
-    zh: "无（0 mm）",
-    en: "None (0 mm)",
-  },
-  printPreviewMarginNarrow: {
-    zh: "窄（6 mm）",
-    en: "Narrow (6 mm)",
-  },
-  printPreviewMarginWide: {
-    zh: "宽（25 mm）",
-    en: "Wide (25 mm)",
+    zh: "无",
+    en: "None",
   },
   printPreviewScale: {
     zh: "缩放",
     en: "Scale",
   },
-  printPreviewCustomWidth: {
-    zh: "版心宽度（px）",
-    en: "Printable width (px)",
-  },
-  printPreviewGuides: {
-    zh: "近似分页线",
-    en: "Approximate page guides",
-  },
-  printPreviewGuidesHint: {
-    zh: "按纸面高度绘制近似参考线；实际 PDF 导出行断点可能略有差异。",
-    en: "Reference lines based on paper height; exact Chromium PDF line breaks may vary.",
-  },
   printPreviewGuideLabel: {
     zh: "约第 {page} 页",
     en: "~ Page {page}",
-  },
-  printPreviewWidthReadout: {
-    zh: "{width} px",
-    en: "{width} px",
-  },
-  printPreviewWidthTooltip: {
-    zh: "目标可打印版心宽度（CSS px）",
-    en: "Target printable content width (CSS px)",
-  },
-  printPreviewFitZoom: {
-    zh: "缩放显示 {percent}%",
-    en: "View {percent}%",
   },
   printPreviewRendering: {
     zh: "正在按目标纸宽渲染…",
@@ -565,10 +625,6 @@ const MESSAGES = {
   printPreviewFailed: {
     zh: "纸面预览渲染失败，请重试。",
     en: "Could not render print preview. Please try again.",
-  },
-  printPreviewNoDowngrades: {
-    zh: "无排版降级",
-    en: "No downgrades",
   },
   printPreviewDowngradesLabel: {
     zh: "纸面降级：",
@@ -653,6 +709,42 @@ const MESSAGES = {
   exportPngDesktopOnly: {
     zh: "导出为 PNG 仅支持桌面版 Obsidian。",
     en: "Export as PNG is only available on desktop.",
+  },
+  exportPngWidth: {
+    zh: "排版宽度",
+    en: "Width",
+  },
+  exportPngPadding: {
+    zh: "留白",
+    en: "Padding",
+  },
+  exportPngPadding0: {
+    zh: "0 px",
+    en: "0 px",
+  },
+  exportPngPadding16: {
+    zh: "16 px",
+    en: "16 px",
+  },
+  exportPngPadding32: {
+    zh: "32 px（默认）",
+    en: "32 px (default)",
+  },
+  exportPngPadding48: {
+    zh: "48 px",
+    en: "48 px",
+  },
+  exportPngDestination: {
+    zh: "保存位置",
+    en: "Save location",
+  },
+  exportPngDialogTitle: {
+    zh: "导出为 PNG",
+    en: "Export as PNG",
+  },
+  exportPngDialogUnavailable: {
+    zh: "无法打开系统保存对话框，请改选保存到库内附件目录。",
+    en: "Could not open the system save dialog. Try saving to the vault attachment folder instead.",
   },
   wrapNothing: {
     zh: "选中的内容不能包成布局块：它已经在布局块里，含有代码、公式或注释，文字夹在两行图片之间，或者从缩进的行开始、只有缩进的图片行（它们属于列表或缩进代码）。",

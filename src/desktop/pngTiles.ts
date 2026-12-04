@@ -276,6 +276,63 @@ export function intersectSliceWithPart(slice: TileCopySlice, part: PngPartSpec):
   };
 }
 
+/** Ensure a chosen filesystem path ends with `.png` (preserving existing `.PNG` casing). */
+export function ensurePngExtension(filePath: string): string {
+  const trimmed = filePath.trim();
+  if (!trimmed) return "";
+  return /\.png$/i.test(trimmed) ? trimmed : `${trimmed}.png`;
+}
+
+/** Extract the directory portion of a Windows or POSIX filesystem path (without trailing slash unless root). */
+export function dirnameOfFsPath(filePath: string): string | undefined {
+  const trimmed = filePath.trim();
+  const slash = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  if (slash < 0) return undefined;
+  if (slash === 0) return "/";
+  return trimmed.slice(0, slash);
+}
+
+/** Join a directory and filename using the directory's native separator. */
+export function joinFsPath(dir: string, fileName: string): string {
+  const trimmed = dir.trim();
+  if (!trimmed) return fileName;
+  if (trimmed === "/") return `/${fileName}`;
+  const cleanDir = trimmed.replace(/[\\/]+$/, "");
+  if (!cleanDir) return fileName;
+  const sep = cleanDir.includes("\\") || /^[a-zA-Z]:$/.test(cleanDir) ? "\\" : "/";
+  return `${cleanDir}${sep}${fileName}`;
+}
+
+/**
+ * Derive one or more external filesystem PNG paths from a user-chosen save path.
+ * Single-part exports write directly to the chosen path; multi-part exports append `-001`, `-002`, ...
+ * When `attempt >= 2`, appends a collision-avoidance suffix (` 2`, ` 3`, ...) to the stem before numbering.
+ */
+export function deriveExternalPartPaths(chosenFilePath: string, partCount: number, attempt = 1): string[] {
+  const ensured = ensurePngExtension(chosenFilePath);
+  if (!ensured || !Number.isFinite(partCount) || partCount <= 0) {
+    return [];
+  }
+  const count = Math.floor(partCount);
+  const safeAttempt = Number.isFinite(attempt) && attempt > 1 ? Math.floor(attempt) : 1;
+  if (count === 1 && safeAttempt === 1) {
+    return [ensured];
+  }
+  const dot = ensured.lastIndexOf(".");
+  const baseStem = dot > 0 ? ensured.slice(0, dot) : ensured;
+  const ext = dot > 0 ? ensured.slice(dot) : ".png";
+  const stem = safeAttempt > 1 ? `${baseStem} ${safeAttempt}` : baseStem;
+  if (count === 1) {
+    return [`${stem}${ext}`];
+  }
+  const width = Math.max(3, String(count).length);
+  const paths: string[] = [];
+  for (let i = 1; i <= count; i += 1) {
+    paths.push(`${stem}-${String(i).padStart(width, "0")}${ext}`);
+  }
+  return paths;
+}
+
 /** Choose a distinct solid RGB sentinel color for step `stepIndex` (adjacent steps always differ). */
 export function sentinelColorForTile(stepIndex: number): RgbColor {
   const normalized = ((Math.trunc(stepIndex) % SENTINEL_PALETTE.length) + SENTINEL_PALETTE.length) % SENTINEL_PALETTE.length;

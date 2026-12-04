@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { mockedModule } from "./support/mockedModule.ts";
 import type { ExportApiV1, StaticExportHandle, StaticExportRequest } from "../src/export/contract.ts";
-import type { DesktopCaptureBridge } from "../src/desktop/electronCapture.ts";
+import type { DesktopCaptureBridge, SaveDialogResult } from "../src/desktop/electronCapture.ts";
 import type { PngCaptureOptions, PngCapturePart } from "../src/desktop/capturePng.ts";
 
 interface CapturePngModule {
@@ -18,6 +18,19 @@ interface CapturePngModule {
 
 interface ElectronCaptureModule {
   captureViewportPng: (win: Window) => Promise<Uint8Array<ArrayBuffer> | null>;
+  pickSavePngPath: (
+    win: Window,
+    defaultFileName: string,
+    title: string,
+    defaultDir?: string,
+  ) => Promise<SaveDialogResult>;
+  allocateExternalPartPaths: (win: Window, chosenFilePath: string, partCount: number) => Promise<string[]>;
+  writeExternalPngFile: (
+    win: Window,
+    filePath: string,
+    data: Uint8Array<ArrayBuffer>,
+    exclusive?: boolean,
+  ) => Promise<void>;
 }
 
 interface FakeRect {
@@ -76,6 +89,8 @@ interface FakeElement {
   removeEventListener(type: string, listener: (event: unknown) => void): void;
   dispatch(type: string, event?: unknown): void;
   getBoundingClientRect(): FakeRect;
+  querySelector(selector: string): FakeElement | null;
+  querySelectorAll(selector: string): FakeElement[];
   getContext?(type: string): FakeCanvasContext | null;
   toBlob?(callback: (blob: Blob | null) => void, type?: string): void;
   findByClass(cls: string): FakeElement | null;
@@ -148,6 +163,7 @@ function createFakeWindow(config: {
   sheetHeightCss?: number;
   barHeightCss?: number;
   freezeScrollTop?: boolean;
+  maxScrollShortfallCss?: number;
   omitWinCreateEl?: boolean;
 }): FakeWindowHarness {
   const innerWidth = config.innerWidth ?? 1000;
@@ -200,7 +216,8 @@ function createFakeWindow(config: {
           this.scrollTopValue = 0;
           return;
         }
-        const maxScroll = Math.max(0, this.scrollHeight - this.clientHeight);
+        const shortfall = config.maxScrollShortfallCss ?? 0;
+        const maxScroll = Math.max(0, this.scrollHeight - this.clientHeight - shortfall);
         this.scrollTopValue = Math.max(0, Math.min(value, maxScroll));
       },
       get clientHeight() {
@@ -307,9 +324,33 @@ function createFakeWindow(config: {
         }
         return null;
       },
+      querySelector(selector: string): FakeElement | null {
+        const tag = selector.toUpperCase();
+        for (const child of children) {
+          if (child.tagName.toUpperCase() === tag) return child;
+          const found = child.querySelector(selector);
+          if (found) return found;
+        }
+        return null;
+      },
+      querySelectorAll(selector: string): FakeElement[] {
+        const tag = selector.toUpperCase();
+        const found: FakeElement[] = [];
+        for (const child of children) {
+          if (child.tagName.toUpperCase() === tag) found.push(child);
+          found.push(...child.querySelectorAll(selector));
+        }
+        return found;
+      },
     };
 
     if (tagName.toLowerCase() === "canvas") {
+      Object.defineProperty(el, "pixels", {
+        get() {
+          return canvasPixels;
+        },
+        enumerable: true,
+      });
       el.getContext = (type: string): FakeCanvasContext | null => {
         if (type !== "2d") return null;
         return {
@@ -605,6 +646,7 @@ test("captureNoteAsPng builds exact DOM, retries stale sentinel frames, stitches
   // Verify request contract & exact DOM structure.
   assert.equal(capturedRequest!.mode, "continuous");
   assert.equal(capturedRequest!.waitForVideoFrames, true);
+  assert.equal(capturedRequest!.renderWebEmbeds, true);
   const sheet = inspectedHost!.findByClass("vml-png-sheet");
   assert.ok(sheet?.classList.contains("markdown-rendered"));
   assert.ok(sheet?.classList.contains("markdown-preview-view"));
@@ -825,11 +867,12 @@ test("cancel button, Escape key, external AbortSignal, and render/onPart errors 
 });
 
 test("electronCapture enforces strict mobile isolation and resolves @electron/remote lazily on desktop", async () => {
+  const pngTiles = await import("../src/desktop/pngTiles.ts");
   // Non-desktop: must reject without ever touching win.require.
   let mobileRequireCalls = 0;
   const mobileMod = await mockedModule<ElectronCaptureModule>(
     new URL("../src/desktop/electronCapture.ts", import.meta.url),
-    { obsidian: { Platform: { isDesktopApp: false } } },
+    { obsidian: { Platform: { isDesktopApp: false } }, "./pngTiles.ts": pngTiles },
   );
   const mobileWin = {
     require() {
@@ -839,37 +882,103 @@ test("electronCapture enforces strict mobile isolation and resolves @electron/re
   } as unknown as Window;
 
   await assert.rejects(() => mobileMod.captureViewportPng(mobileWin), /desktop app/i);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(await mobileMod.pickSavePngPath(mobileWin, "Note.png", "Export as PNG"))),
+    { status: "unavailable" },
+  );
+  await assert.rejects(
+    () => mobileMod.allocateExternalPartPaths(mobileWin, "C:\\Note.png", 2),
+    /desktop app/i,
+  );
+  await assert.rejects(
+    () => mobileMod.writeExternalPngFile(mobileWin, "C:\\Note.png", new Uint8Array([1])),
+    /desktop app/i,
+  );
   assert.equal(mobileRequireCalls, 0);
 
-  // Desktop: lazily requires @electron/remote and returns Uint8Array<ArrayBuffer>.
+  // Desktop: lazily requires @electron/remote and fs/promises only on demand.
   const requestedIds: string[] = [];
   const fakePng = new Uint8Array([137, 80, 78, 71]);
+  const existingExternal = new Set<string>(["C:\\Out\\Note-002.png"]);
+  const writtenFiles: Array<{ path: string; bytes: number[]; flag?: string }> = [];
+  let dialogReply: { canceled: boolean; filePath?: string } = { canceled: false, filePath: "C:\\Out\\Note" };
+  let capturedDialogOptions: unknown = null;
   const desktopWin = {
     require(id: string) {
       requestedIds.push(id);
-      assert.equal(id, "@electron/remote");
-      return {
-        getCurrentWebContents: () => ({
-          capturePage: async () => ({ toPNG: () => fakePng }),
-        }),
-      };
+      if (id === "@electron/remote") {
+        return {
+          getCurrentWebContents: () => ({
+            capturePage: async () => ({ toPNG: () => fakePng }),
+          }),
+          dialog: {
+            showSaveDialog: async (_owner: unknown, opts?: unknown) => {
+              capturedDialogOptions = opts ?? _owner;
+              return dialogReply;
+            },
+          },
+        };
+      }
+      if (id === "fs/promises") {
+        return {
+          access: async (path: string) => {
+            if (!existingExternal.has(path)) {
+              throw new Error("ENOENT");
+            }
+          },
+          writeFile: async (path: string, data: Uint8Array, opts?: { flag?: string }) => {
+            writtenFiles.push({ path, bytes: [...data], flag: opts?.flag });
+          },
+        };
+      }
+      throw new Error(`Unexpected require: ${id}`);
     },
   } as unknown as Window;
 
   const desktopMod = await mockedModule<ElectronCaptureModule>(
     new URL("../src/desktop/electronCapture.ts", import.meta.url),
-    { obsidian: { Platform: { isDesktopApp: true } } },
+    { obsidian: { Platform: { isDesktopApp: true } }, "./pngTiles.ts": pngTiles },
     { window: desktopWin, Uint8Array, ArrayBuffer },
   );
-  assert.deepEqual(requestedIds, [], "must not require @electron/remote at module load time");
+  assert.deepEqual(requestedIds, [], "must not require @electron/remote or fs/promises at module load time");
 
   const bytes = await desktopMod.captureViewportPng(desktopWin);
   assert.deepEqual(requestedIds, ["@electron/remote"]);
   assert.ok(bytes instanceof Uint8Array);
   assert.deepEqual([...bytes], [137, 80, 78, 71]);
+
+  const selected = await desktopMod.pickSavePngPath(desktopWin, "Note", "Export as PNG", "C:\\Exports");
+  assert.deepEqual(JSON.parse(JSON.stringify(selected)), { status: "selected", filePath: "C:\\Out\\Note.png" });
+  assert.deepEqual(JSON.parse(JSON.stringify(capturedDialogOptions)), {
+    title: "Export as PNG",
+    defaultPath: "C:\\Exports\\Note.png",
+    filters: [{ name: "PNG", extensions: ["png"] }],
+  });
+
+  dialogReply = { canceled: true };
+  const canceled = await desktopMod.pickSavePngPath(desktopWin, "Note.png", "Export as PNG");
+  assert.deepEqual(JSON.parse(JSON.stringify(canceled)), { status: "canceled" });
+
+  // Single-part honors OS-confirmed path; multi-part avoids colliding sibling Note-002.png.
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(await desktopMod.allocateExternalPartPaths(desktopWin, "C:\\Out\\Note.png", 1))),
+    ["C:\\Out\\Note.png"],
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(await desktopMod.allocateExternalPartPaths(desktopWin, "C:\\Out\\Note.png", 2))),
+    ["C:\\Out\\Note 2-001.png", "C:\\Out\\Note 2-002.png"],
+  );
+
+  await desktopMod.writeExternalPngFile(desktopWin, "C:\\Out\\Note.png", new Uint8Array([1, 2, 3]));
+  await desktopMod.writeExternalPngFile(desktopWin, "C:\\Out\\Note 2-001.png", new Uint8Array([4, 5]), true);
+  assert.deepEqual(writtenFiles, [
+    { path: "C:\\Out\\Note.png", bytes: [1, 2, 3], flag: undefined },
+    { path: "C:\\Out\\Note 2-001.png", bytes: [4, 5], flag: "wx" },
+  ]);
 });
 
 test("electronCapture deduplicates pop-out webContents by numeric ID, skips hidden windows, and accounts for zoom factor", async () => {
+  const pngTiles = await import("../src/desktop/pngTiles.ts");
   const mainPng = new Uint8Array([1, 1, 1]);
   const hiddenPng = new Uint8Array([2, 2, 2]);
   const wrongSizePng = new Uint8Array([3, 3, 3]);
@@ -929,7 +1038,7 @@ test("electronCapture deduplicates pop-out webContents by numeric ID, skips hidd
 
   const desktopMod = await mockedModule<ElectronCaptureModule>(
     new URL("../src/desktop/electronCapture.ts", import.meta.url),
-    { obsidian: { Platform: { isDesktopApp: true } } },
+    { obsidian: { Platform: { isDesktopApp: true } }, "./pngTiles.ts": pngTiles },
     { window: mainWin, Uint8Array, ArrayBuffer },
   );
 
@@ -950,7 +1059,7 @@ test("electronCapture deduplicates pop-out webContents by numeric ID, skips hidd
   } as unknown as Window;
   const emptyMod = await mockedModule<ElectronCaptureModule>(
     new URL("../src/desktop/electronCapture.ts", import.meta.url),
-    { obsidian: { Platform: { isDesktopApp: true } } },
+    { obsidian: { Platform: { isDesktopApp: true } }, "./pngTiles.ts": pngTiles },
     { window: emptyWin, Uint8Array, ArrayBuffer },
   );
   const emptyBytes = await emptyMod.captureViewportPng(emptyWin);
@@ -1120,4 +1229,115 @@ test("captureNoteAsPng rejects mid-capture geometry drift and premature scroll s
     }
     assert.equal(globalRow, 1125);
   }
+});
+
+test("captureNoteAsPng tolerates fractional-DPI bottom scroll clamping and trims final part cleanly, while rejecting real truncation", async () => {
+  const pngTiles = await import("../src/desktop/pngTiles.ts");
+
+  // 1. Reproduces 1.875x DPI Chromium bottom scrollTop clamping (1.6 CSS px = 3 native px short across 2 parts).
+  {
+    const { captureNoteAsPng } = await loadCapturePng({
+      planPngParts: (totalHeightPx: number, widthPx: number) => pngTiles.planPngParts(totalHeightPx, widthPx, 900, 2_000_000),
+    });
+    const harness = createFakeWindow({
+      name: "main",
+      innerWidth: 1000,
+      innerHeight: 536,
+      devicePixelRatio: 1.875,
+      sheetHeightCss: 900,
+      maxScrollShortfallCss: 1.6,
+    });
+    const parts: PngCapturePart[] = [];
+    const res = await captureNoteAsPng(
+      { source: "# frac", sourcePath: "frac.md", win: harness.win },
+      () => ({ ready: Promise.resolve(), dispose() {} }),
+      (part) => { parts.push(part); },
+      { async captureViewportPng() { return harness.renderFrame(); } },
+    );
+    // 900 * 1.875 = 1688px planned (parts: 900, 788); 4px clamped -> 1684px emitted (parts: 900, 784 trimmed cleanly).
+    assert.equal(res.partCount, 2);
+    assert.equal(parts.length, 2);
+    assert.equal(parts[0].heightPx, 900);
+    assert.equal(parts[1].heightPx, 784);
+    let globalRow = 0;
+    for (const part of parts) {
+      const decoded = decodeFakePngPayload(part.data);
+      assert.equal(decoded.height, part.heightPx);
+      for (let r = 0; r < decoded.height; r += 1) {
+        const off = (r * decoded.width + 10) * 4;
+        const actual = decoded.pixels[off] | (decoded.pixels[off + 1] << 8) | (decoded.pixels[off + 2] << 16);
+        assert.equal(actual, globalRow + 1, `clamped-bottom seam at global row ${globalRow}`);
+        globalRow += 1;
+      }
+    }
+    assert.equal(globalRow, 1684);
+    assert.equal(harness.currentHost(), null);
+  }
+
+  // 2. Real truncation well beyond 3 CSS px tolerance still throws instead of silently saving incomplete content.
+  {
+    const { captureNoteAsPng } = await loadCapturePng();
+    const harness = createFakeWindow({
+      name: "main",
+      innerWidth: 1000,
+      innerHeight: 536,
+      devicePixelRatio: 1.875,
+      sheetHeightCss: 900,
+      maxScrollShortfallCss: 40,
+    });
+    await assert.rejects(
+      () => captureNoteAsPng(
+        { source: "# truncated", sourcePath: "truncated.md", win: harness.win },
+        () => ({ ready: Promise.resolve(), dispose() {} }),
+        () => {},
+        { async captureViewportPng() { return harness.renderFrame(); } },
+      ),
+      /stopped before capturing the full note height/i,
+    );
+    assert.equal(harness.currentHost(), null);
+  }
+});
+
+test("captureNoteAsPng warms newly visible web iframes per tile once without repeating on already-warmed frames", async () => {
+  const { captureNoteAsPng } = await loadCapturePng();
+  const harness = createFakeWindow({ name: "main", innerWidth: 1000, innerHeight: 536, devicePixelRatio: 1, sheetHeightCss: 900 });
+  const captureCalls: string[] = [];
+
+  const render: ExportApiV1["render"] = (request): StaticExportHandle => {
+    const sheet = request.container as unknown as FakeElement;
+    const topFrame = sheet.createEl("iframe", { attr: { src: "https://top.example.org" } });
+    const bottomFrame = sheet.createEl("iframe", { attr: { src: "https://bottom.example.org" } });
+    topFrame.getBoundingClientRect = () => {
+      const sheetTop = sheet.getBoundingClientRect().top;
+      return { left: 100, top: sheetTop + 100, right: 400, bottom: sheetTop + 300, width: 300, height: 200 };
+    };
+    bottomFrame.getBoundingClientRect = () => {
+      const sheetTop = sheet.getBoundingClientRect().top;
+      return { left: 100, top: sheetTop + 650, right: 400, bottom: sheetTop + 850, width: 300, height: 200 };
+    };
+    return { ready: Promise.resolve(), dispose() {} };
+  };
+
+  const parts: PngCapturePart[] = [];
+  const res = await captureNoteAsPng(
+    { source: '<iframe src="https://top.example.org"></iframe>', sourcePath: "Web.md", win: harness.win },
+    render,
+    (part) => { parts.push(part); },
+    {
+      async captureViewportPng() {
+        const host = harness.currentHost();
+        captureCalls.push(host?.cssProps["--vml-png-sentinel-color"] ?? "");
+        return harness.renderFrame();
+      },
+    },
+  );
+
+  assert.equal(res.partCount, 1);
+  assert.equal(parts.length, 1);
+  // 2 tiles + 1 warmup for topFrame (before tile 0) + 1 warmup for bottomFrame (before tile 1) = 4 captures.
+  assert.equal(captureCalls.length, 4);
+  assert.notEqual(captureCalls[0], captureCalls[1]);
+  assert.equal(captureCalls[1], captureCalls[2]);
+  assert.notEqual(captureCalls[2], captureCalls[3]);
+  assert.equal(harness.currentHost(), null);
 });

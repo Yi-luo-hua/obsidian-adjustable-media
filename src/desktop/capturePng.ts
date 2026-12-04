@@ -23,6 +23,7 @@ export const DEFAULT_PNG_SHEET_PAD_CSS = 32;
 
 const SENTINEL_MAX_ATTEMPTS = 4;
 const SENTINEL_RETRY_DELAY_MS = 40;
+const WEB_FRAME_WARMUP_SETTLE_MS = 1_200;
 
 export interface PngCaptureLabels {
   readonly preparing: string;
@@ -390,6 +391,7 @@ async function captureInWindow(
       signal,
       timeoutMs: options.timeoutMs,
       waitForVideoFrames: true,
+      renderWebEmbeds: true,
     });
 
     await handle.ready;
@@ -402,8 +404,10 @@ async function captureInWindow(
 
     const initialViewportRect = viewportEl.getBoundingClientRect();
     const initialSheetRect = sheetEl.getBoundingClientRect();
-    const viewportHeightCss = viewportEl.clientHeight;
-    const sheetHeightCss = Math.max(initialSheetRect.height, sheetEl.scrollHeight);
+    const viewportHeightCss = initialViewportRect.height > 0 ? initialViewportRect.height : viewportEl.clientHeight;
+    const sheetHeightCss = initialSheetRect.height > 0 && Math.abs(sheetEl.scrollHeight - initialSheetRect.height) <= 2
+      ? initialSheetRect.height
+      : Math.max(initialSheetRect.height, sheetEl.scrollHeight);
     const sheetOffsetCss = Math.max(0, initialSheetRect.top - initialViewportRect.top);
 
     if (initialSheetRect.width <= 0 || sheetHeightCss <= 0 || viewportHeightCss <= 0) {
@@ -499,10 +503,41 @@ async function captureInWindow(
       activePartIdx += 1;
     };
 
+    const allWebFrames = Array.from(sheetEl.querySelectorAll("iframe"));
+    const warmedWebFrames = new WeakSet<HTMLIFrameElement>();
+
+    const warmVisibleWebFrames = async (): Promise<void> => {
+      if (allWebFrames.length === 0) return;
+      const vpRect = viewportEl.getBoundingClientRect();
+      const newlyVisible: HTMLIFrameElement[] = [];
+      for (const frame of allWebFrames) {
+        if (warmedWebFrames.has(frame)) continue;
+        const rect = frame.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        if (rect.bottom > vpRect.top && rect.top < vpRect.bottom) {
+          newlyVisible.push(frame);
+        }
+      }
+      if (newlyVisible.length === 0) return;
+      for (const frame of newlyVisible) {
+        warmedWebFrames.add(frame);
+      }
+      // Cross-origin iframes run in out-of-process renderers (OOPIFs) whose compositors can stay idle
+      // until the frame enters the viewport and a surface capture triggers presentation.
+      await waitAnimationFrames(win, 2, signal);
+      throwIfAborted(signal);
+      await bridge.captureViewportPng(win);
+      throwIfAborted(signal);
+      await waitDelay(win, WEB_FRAME_WARMUP_SETTLE_MS, signal);
+      await waitAnimationFrames(win, 2, signal);
+      throwIfAborted(signal);
+    };
+
     for (let i = 0; i < scrollPlan.length; i += 1) {
       throwIfAborted(signal);
       statusEl.textContent = labels.capturing(i + 1, scrollPlan.length);
       viewportEl.scrollTop = scrollPlan[i];
+      await warmVisibleWebFrames();
       sentinelStep += 1;
       const expectedRgb = sentinelColorForTile(sentinelStep);
 
@@ -520,8 +555,10 @@ async function captureInWindow(
         throwIfAborted(signal);
         const currentViewportRect = viewportEl.getBoundingClientRect();
         const currentSheetRect = sheetEl.getBoundingClientRect();
-        const currentSheetHeightCss = Math.max(currentSheetRect.height, sheetEl.scrollHeight);
-        const currentViewportHeightCss = viewportEl.clientHeight;
+        const currentSheetHeightCss = currentSheetRect.height > 0 && Math.abs(sheetEl.scrollHeight - currentSheetRect.height) <= 2
+          ? currentSheetRect.height
+          : Math.max(currentSheetRect.height, sheetEl.scrollHeight);
+        const currentViewportHeightCss = currentViewportRect.height > 0 ? currentViewportRect.height : viewportEl.clientHeight;
         const rawScrollTopCss = viewportEl.scrollTop;
         const actualScrollTopCss = Math.max(0, rawScrollTopCss - sheetOffsetCss);
 
@@ -608,7 +645,8 @@ async function captureInWindow(
       }
     }
 
-    const completionTolerancePx = Math.max(1, Math.ceil(frozenScaleY));
+    // Allow up to 3 CSS px tolerance for Chromium fractional-DPI scrollTop/scrollHeight clamping at the bottom edge.
+    const completionTolerancePx = Math.max(4, Math.ceil(frozenScaleY * 3));
     if (totalHeightPx <= 0 || emittedHeightPx < totalHeightPx - completionTolerancePx) {
       throw new Error(`PNG export stopped before capturing the full note height (${emittedHeightPx}/${totalHeightPx}px).`);
     }
@@ -617,7 +655,9 @@ async function captureInWindow(
       await flushActivePart(parts[activePartIdx], activePart.writtenRows);
     }
 
-    if (emittedParts === 0 || emittedParts !== parts.length) {
+    const missedNonTrivialPart = activePartIdx < parts.length
+      && parts[activePartIdx].startY < totalHeightPx - completionTolerancePx;
+    if (emittedParts === 0 || missedNonTrivialPart) {
       throw new Error(`PNG export produced incomplete image parts (${emittedParts}/${parts.length}).`);
     }
 
