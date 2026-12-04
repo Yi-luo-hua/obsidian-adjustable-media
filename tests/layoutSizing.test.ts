@@ -150,6 +150,21 @@ test("scaling rows multiplies their heights and, when asked, the widths of singl
   const natural = model(["<!-- vml -->", "![[a.png]] ![[b.png]]", "![[c.png]]", "![[d.png]]", "<!-- /vml -->"]);
   // The last item keeps its natural size: nothing says how wide it is now.
   assert.deepEqual(metaFromModel(scaleRows(natural, 2, [null, 0.7, null])).rows, [{ height: 440 }, { width: 1 }, {}]);
+  // Rendered multi-row heights override the stored/default height so narrow or uncapped rows scale continuously.
+  assert.deepEqual(metaFromModel(scaleRows(natural, 0.9, [null, 0.7, null], 0.9, [340, null, null])).rows, [{ height: 306 }, { width: 0.63 }, {}]);
+  assert.deepEqual(metaFromModel(scaleRows(layout, 0.8, [null, 0.6], 0.8, [180, null])).rows, [{ height: 144 }, { width: 0.48, align: "left" }]);
+  // Passing null in renderedRowHeights for non-proportioned web/mixed rows preserves pre-Phase-1 scaleRows bases.
+  const mixed = model([
+    '<!-- vml {"v":3,"kind":"media","rows":[{"items":2},{"items":2,"heights":[null,500]}]} -->',
+    "![[a.png]] ![[b.png]]",
+    "![[c.png]]",
+    '<iframe src="https://example.org/embed" height="352"></iframe>',
+    "<!-- /vml -->",
+  ]);
+  const scaledMixed = scaleRows(mixed, 0.9, [null, null], 0.9, [340, null]);
+  assert.equal(scaledMixed.rows[0]?.height, 306);
+  assert.equal(scaledMixed.rows[1]?.height, 198);
+  assert.equal(scaledMixed.rows[1]?.items[1]?.height, 450);
   assert.equal(scaleRows(layout, 0), layout);
 });
 

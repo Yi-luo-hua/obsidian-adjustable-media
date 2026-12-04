@@ -1,11 +1,14 @@
-import { Modal, setIcon, type App } from "obsidian";
+import { Modal, setIcon, type App, type TFile } from "obsidian";
 
+import { copyImageBitmap } from "./imageCopy.ts";
+import { liveMediaUrl, trackLiveMedia } from "./mediaRefresh.ts";
 import { t } from "./messages.ts";
 import { trackPointer } from "./pointer.ts";
 
 export interface ViewerImage {
   url: string;
   alt: string;
+  file?: TFile | null;
 }
 
 const MAX_ZOOM = 10;
@@ -26,6 +29,7 @@ export class MediaViewer extends Modal {
   private stageEl: HTMLElement | null = null;
   private imageEl: HTMLImageElement | null = null;
   private counterEl: HTMLElement | null = null;
+  private stopTrackingImage: (() => void) | undefined;
 
   constructor(app: App, images: ViewerImage[], index: number) {
     super(app);
@@ -38,10 +42,38 @@ export class MediaViewer extends Modal {
     this.containerEl.addClass("vml-viewer-container");
     const stage = this.stageEl = this.contentEl.createDiv({ cls: "vml-viewer__stage" });
     const image = this.imageEl = stage.createEl("img", { cls: "vml-viewer__image", attr: { draggable: "false" } });
+    const copyButton = this.contentEl.createDiv({
+      cls: "vml-viewer__copy clickable-icon",
+      attr: { "aria-label": t("copyImage"), title: t("copyImage"), role: "button", tabindex: "0" },
+    });
+    setIcon(copyButton, "copy");
+    copyButton.addEventListener("click", (event) => {
+      event.stopPropagation();
+      this.copyCurrentImage();
+    });
+    copyButton.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        event.stopPropagation();
+        this.copyCurrentImage();
+      }
+    });
     // A full-screen modal gets no close button from Obsidian 1.13, so the viewer brings its own.
     const closeButton = this.contentEl.createDiv({ cls: "vml-viewer__close clickable-icon", attr: { "aria-label": t("close"), role: "button" } });
     setIcon(closeButton, "x");
     closeButton.addEventListener("click", () => this.close());
+
+    this.scope.register(["Mod"], "c", (event) => {
+      if (event?.repeat) {
+        return false;
+      }
+      const doc = this.containerEl.ownerDocument ?? (typeof document !== "undefined" ? document : null);
+      if (doc?.getSelection?.()?.isCollapsed === false) {
+        return;
+      }
+      this.copyCurrentImage();
+      return false;
+    });
 
     if (this.images.length > 1) {
       this.counterEl = this.contentEl.createDiv({ cls: "vml-viewer__counter" });
@@ -96,7 +128,19 @@ export class MediaViewer extends Modal {
   }
 
   override onClose(): void {
+    this.stopTrackingImage?.();
+    this.stopTrackingImage = undefined;
     this.contentEl.empty();
+  }
+
+  private copyCurrentImage(): void {
+    const current = this.images[this.index];
+    if (!current) {
+      return;
+    }
+    const win = this.containerEl.ownerDocument?.defaultView ?? undefined;
+    const url = this.imageEl?.src || current.url;
+    void copyImageBitmap(this.app, { file: current.file ?? null, url, imgEl: this.imageEl }, win);
   }
 
   private go(step: number): void {
@@ -109,7 +153,13 @@ export class MediaViewer extends Modal {
     if (!image || !this.imageEl) {
       return;
     }
-    this.imageEl.src = image.url;
+    this.stopTrackingImage?.();
+    this.stopTrackingImage = undefined;
+    const file = image.file;
+    this.imageEl.src = file ? liveMediaUrl(this.app.vault.getResourcePath(file), file.path) : image.url;
+    if (file) {
+      this.stopTrackingImage = trackLiveMedia(file.path, this.imageEl, "image");
+    }
     this.imageEl.alt = image.alt;
     this.counterEl?.setText(`${this.index + 1} / ${this.images.length}`);
     this.zoom = 1;

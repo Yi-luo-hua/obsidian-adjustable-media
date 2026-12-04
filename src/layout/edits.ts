@@ -1,9 +1,12 @@
 import type { EditorChangeLike, EditorLike, EditorPosition } from "../editor/editorLike.ts";
 import {
   CLOSE_LINE,
+  MAX_WRAP_WIDTH,
   findV2Blocks,
   hasSideText,
+  hasTextColumns,
   isTextBlock,
+  markMediaRow,
   serializeBlock,
   serializeOpener,
   stripMediaRowMarkers,
@@ -15,9 +18,11 @@ import {
   type V2Text,
 } from "../format/v2.ts";
 import { scanMarkdownLines, type LineContext } from "../markdown/lineContext.ts";
-import { metaFromModel, rowEmbeds, type LayoutModel } from "./model.ts";
+import { textColumnBreaks } from "../markdown/textColumns.ts";
+import { metaFromModel, modelFromBlock, rowEmbeds, type LayoutItem, type LayoutModel, type LayoutRow } from "./model.ts";
 import { sourceAssertionsMatch, type SourceAssertion } from "./sourceAssertions.ts";
 import { blockIdentity } from "./blockIdentity.ts";
+import { moveGaps, planGapInsertion } from "./gaps.ts";
 
 /**
  * Turns layout changes into validated line edits (docs/DESIGN.md, section 3).
@@ -100,11 +105,398 @@ export function planModelEdit(block: V2Block, model: LayoutModel): BlockEdit | n
 /** Multiline items and marked media must read back with both text columns intact. */
 function modelReadsBack(block: V2Block, meta: V2Meta, embeds: ReadonlyArray<readonly V2Embed[]>, lines: string[]): boolean {
   if (meta.version !== 3 && !embeds.some(row => row.some(usesMediaRowMarker))) return true;
+  return blockReadsBack(lines, meta.version, embeds, textOf(block, "left"), textOf(block, "right"));
+}
+
+/** Verifies a rewritten block parses back as one editable block with exact rows and text columns. */
+function blockReadsBack(
+  lines: readonly string[],
+  expectedVersion: 3 | undefined,
+  expectedEmbeds: ReadonlyArray<readonly V2Embed[]>,
+  expectedLeft: readonly string[],
+  expectedRight: readonly string[],
+  expectedOpener?: string,
+): boolean {
   const [after, ...others] = findV2Blocks(lines);
-  return after !== undefined && others.length === 0 && after.openLine === 0 && after.closeLine === lines.length - 1
-    && after.meta.version === meta.version && isEditable(after) && sameRows(after, embeds)
-    && sameLines(textOf(after, "left"), textOf(block, "left"))
-    && sameLines(textOf(after, "right"), textOf(block, "right"));
+  return after !== undefined
+    && others.length === 0
+    && after.openLine === 0
+    && after.closeLine === lines.length - 1
+    && after.meta.version === expectedVersion
+    && (expectedOpener === undefined || after.lines[0] === expectedOpener)
+    && isEditable(after)
+    && sameRows(after, expectedEmbeds)
+    && sameLines(textOf(after, "left"), expectedLeft)
+    && sameLines(textOf(after, "right"), expectedRight);
+}
+
+const KNOWN_EXTRA_KEYS = new Set([
+  "width", "frameWidth", "wrap", "skip", "valign", "type", "cols", "gap",
+  "textAlign", "size", "align", "frameOffset", "caption",
+]);
+
+function unknownExtra(block: V2Block): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(block.meta.extra).filter(([key]) =>
+    !KNOWN_EXTRA_KEYS.has(key) && !(block.meta.version === 3 && key === "kind")));
+}
+
+/** Whether every unknown block setting on `absorbed` is preserved identically on `base`. */
+function unknownExtrasCompatible(base: V2Block, absorbed: V2Block): boolean {
+  const baseUnknown = unknownExtra(base);
+  return Object.entries(unknownExtra(absorbed)).every(([key, value]) =>
+    JSON.stringify(baseUnknown[key]) === JSON.stringify(value));
+}
+
+/**
+ * Swaps `leftText` and `rightText` verbatim around the block's media lines (works for left-only,
+ * right-only, and both-sides layouts). Applies `keepListOpen` when the new right text ends in a
+ * list, and verifies the result with a `findV2Blocks` round-trip.
+ */
+export function planSwapTextSides(block: V2Block): BlockEdit | null {
+  if (!isEditable(block) || !hasTextColumns(block)) {
+    return null;
+  }
+  const first = block.rows[0];
+  const last = block.rows[block.rows.length - 1];
+  if (!first || !last) {
+    return null;
+  }
+  const opener = block.lines[0] ?? "";
+  const mediaLines = block.lines.slice(first.line - block.openLine, (last.endLine ?? last.line) - block.openLine + 1);
+  const endsWithIframe = last.embeds[last.embeds.length - 1]?.syntax === "iframe";
+  const nextLeft = block.rightText?.lines ?? [];
+  const nextRight = block.leftText?.lines ?? [];
+  const replacement = [
+    opener,
+    ...nextLeft,
+    ...mediaLines,
+    ...(endsWithIframe ? [""] : []),
+    ...keepListOpen(nextRight),
+    CLOSE_LINE,
+  ];
+  if (sameLines(replacement, block.lines)) {
+    return null;
+  }
+  const expectedEmbeds = block.rows.map((row) => row.embeds);
+  if (!blockReadsBack(replacement, block.meta.version, expectedEmbeds, nextLeft, nextRight, opener)) {
+    return null;
+  }
+  return anchored(block, 0, block.lines.length - 1, replacement);
+}
+
+export type DetachTextTarget = "before" | "after" | { gapLine: number; docLines: readonly string[] };
+
+/**
+ * Detaches one text column (`left` or `right`) of an editable media+text block into a standalone
+ * V2 `type:"text"` block, either right before/after the source block or at any valid top-level
+ * `moveGaps(docLines)` gap.
+ *
+ * The detached block inherits `textAlign` and `size` and preserves its lines verbatim (with
+ * `keepListOpen` before the closing comment). Removing the last text column cleans up text-only
+ * metadata (`valign`, `textAlign`, `size`) and reconciles `frameWidth` into `width`; when the
+ * other side keeps text, the source opener stays verbatim. Both resulting blocks must pass
+ * `findV2Blocks` round-trip verification.
+ */
+export function planDetachTextColumn(
+  block: V2Block,
+  side: TextSide,
+  target: DetachTextTarget,
+): BlockEdit[] | null {
+  if (!isEditable(block) || block.rows.length === 0) {
+    return null;
+  }
+  const detachedText = side === "left" ? block.leftText : block.rightText;
+  if (!detachedText || detachedText.lines.length === 0
+    || textColumnBreaks(detachedText.lines.join("\n")).length > 0) {
+    return null;
+  }
+  const first = block.rows[0];
+  const last = block.rows[block.rows.length - 1];
+  if (!first || !last) {
+    return null;
+  }
+
+  const sourceModel = modelFromBlock(block);
+  const detachedMeta: V2Meta = {
+    rows: [],
+    extra: {
+      type: "text",
+      ...(sourceModel.textAlign === null ? {} : { textAlign: sourceModel.textAlign }),
+      ...(sourceModel.size === null ? {} : { size: sourceModel.size }),
+    },
+  };
+  const detachedLines = wrapLines(detachedText.lines, detachedMeta);
+  if (!textBlockReadsBack(detachedLines, detachedText.lines)) {
+    return null;
+  }
+
+  const nextLeft = side === "left" ? [] : (block.leftText?.lines ?? []);
+  const nextRight = side === "right" ? [] : (block.rightText?.lines ?? []);
+  const remainsWithText = nextLeft.length > 0 || nextRight.length > 0;
+  let remainingOpener: string;
+  if (remainsWithText) {
+    remainingOpener = block.lines[0] ?? "";
+  } else {
+    const nextWidth = sourceModel.width ?? sourceModel.frameWidth;
+    const remainingModel: LayoutModel = {
+      ...sourceModel,
+      width: nextWidth,
+      frameWidth: null,
+      text: { left: null, right: null },
+      valign: null,
+      textAlign: null,
+      size: null,
+      align: nextWidth === null ? null : sourceModel.align,
+      frameOffset: nextWidth === null ? null : sourceModel.frameOffset,
+    };
+    remainingOpener = serializeOpener(metaFromModel(remainingModel));
+  }
+
+  const mediaLines = block.lines.slice(first.line - block.openLine, (last.endLine ?? last.line) - block.openLine + 1);
+  const endsWithIframe = last.embeds[last.embeds.length - 1]?.syntax === "iframe";
+  const remainingLines = [
+    remainingOpener,
+    ...nextLeft,
+    ...mediaLines,
+    ...(endsWithIframe ? [""] : []),
+    ...keepListOpen(nextRight),
+    CLOSE_LINE,
+  ];
+  const expectedEmbeds = block.rows.map((row) => row.embeds);
+  if (!blockReadsBack(remainingLines, block.meta.version, expectedEmbeds, nextLeft, nextRight, remainingOpener)) {
+    return null;
+  }
+
+  const lastLine = block.lines.length - 1;
+  if (target === "before") {
+    return [anchored(block, 0, lastLine, [...detachedLines, "", ...remainingLines])];
+  }
+  if (target === "after") {
+    return [anchored(block, 0, lastLine, [...remainingLines, "", ...detachedLines])];
+  }
+
+  const normalized = target.docLines.map(stripCarriageReturn);
+  if (block.openLine < 0 || block.closeLine >= normalized.length || !matchesAt(normalized, block.lines, block.openLine)) {
+    return null;
+  }
+  if (!moveGaps(normalized).includes(target.gapLine)) {
+    return null;
+  }
+  if (target.gapLine === block.openLine) {
+    return [anchored(block, 0, lastLine, [...detachedLines, "", ...remainingLines])];
+  }
+  const immediatelyAfter = target.gapLine === block.closeLine + 1
+    || (target.gapLine === block.closeLine + 2
+      && isBlank(normalized[block.closeLine + 1])
+      && (target.gapLine === normalized.length || !isBlank(normalized[target.gapLine])));
+  if (immediatelyAfter) {
+    return [anchored(block, 0, lastLine, [...remainingLines, "", ...detachedLines])];
+  }
+
+  return [
+    anchored(block, 0, lastLine, remainingLines),
+    planGapInsertion(target.docLines, target.gapLine, detachedLines, false),
+  ];
+}
+
+function textBlockReadsBack(lines: readonly string[], expectedLines: readonly string[]): boolean {
+  const [after, ...others] = findV2Blocks(lines);
+  return after !== undefined
+    && others.length === 0
+    && after.openLine === 0
+    && after.closeLine === lines.length - 1
+    && isEditable(after)
+    && isTextBlock(after)
+    && after.rows.length === 0
+    && after.rightText === null
+    && sameLines(textOf(after, "left"), expectedLines);
+}
+
+/**
+ * Merges a text-only block with a media block (media-only, or a media+text block whose `side` is
+ * empty) into a single side-by-side block. Refuses if either block is read-only, `textBlock` uses
+ * manual `+++` breaks or multi-column `cols`, unknown `extra` keys conflict, or the serialized
+ * result fails `findV2Blocks` round-trip verification (e.g. `type:"text"` with standalone embeds).
+ * Returns an atomic `[removeSourceEdit, updateTargetEdit]` pair keeping whichever block `keep` names.
+ */
+export function planMergeTextAndMedia(
+  textBlock: V2Block,
+  mediaBlock: V2Block,
+  side: TextSide,
+  keep: "media" | "text",
+): [BlockEdit, BlockEdit] | null {
+  if (!isEditable(textBlock) || !isEditable(mediaBlock) || !isTextBlock(textBlock) || !textBlock.leftText) {
+    return null;
+  }
+  if (mediaBlock.rows.length === 0 || textBlock.openLine === mediaBlock.openLine) {
+    return null;
+  }
+  if ((side === "left" && mediaBlock.leftText !== null) || (side === "right" && mediaBlock.rightText !== null)) {
+    return null;
+  }
+  const textModel = modelFromBlock(textBlock);
+  if (textModel.cols !== null || textColumnBreaks(textBlock.leftText.lines.join("\n")).length > 0) {
+    return null;
+  }
+  if (!unknownExtrasCompatible(mediaBlock, textBlock)) {
+    return null;
+  }
+
+  const mediaModel = modelFromBlock(mediaBlock);
+  const nextLeft = side === "left" ? textBlock.leftText.lines : (mediaBlock.leftText?.lines ?? []);
+  const nextRight = side === "right" ? textBlock.leftText.lines : (mediaBlock.rightText?.lines ?? []);
+  const mergedModel: LayoutModel = {
+    ...(mediaModel.version === 3 ? { version: 3 as const } : {}),
+    rows: mediaModel.rows,
+    caption: mediaModel.caption,
+    width: mediaModel.width !== null && mediaModel.width <= MAX_WRAP_WIDTH ? mediaModel.width : null,
+    frameWidth: mediaModel.frameWidth,
+    wrap: null,
+    skip: null,
+    text: {
+      left: nextLeft.length > 0 ? nextLeft.join("\n") : null,
+      right: nextRight.length > 0 ? nextRight.join("\n") : null,
+    },
+    valign: mediaModel.valign,
+    allText: false,
+    cols: null,
+    gap: null,
+    textAlign: mediaModel.textAlign ?? textModel.textAlign,
+    size: mediaModel.size ?? textModel.size,
+    align: mediaModel.frameWidth === null ? null : mediaModel.align,
+    frameOffset: mediaModel.frameWidth === null ? null : mediaModel.frameOffset,
+    extra: unknownExtra(mediaBlock),
+  };
+
+  const meta = metaFromModel(mergedModel);
+  const lastRow = mediaBlock.rows[mediaBlock.rows.length - 1];
+  const endsWithIframe = lastRow?.embeds[lastRow.embeds.length - 1]?.syntax === "iframe";
+  const replacement = [
+    serializeOpener(meta),
+    ...nextLeft,
+    ...mediaLinesOf(mediaBlock),
+    ...(endsWithIframe ? [""] : []),
+    ...keepListOpen(nextRight),
+    CLOSE_LINE,
+  ];
+
+  const expectedEmbeds = mediaBlock.rows.map((row) => row.embeds);
+  if (!blockReadsBack(replacement, meta.version, expectedEmbeds, nextLeft, nextRight)) {
+    return null;
+  }
+
+  const target = keep === "media" ? mediaBlock : textBlock;
+  const removed = keep === "media" ? textBlock : mediaBlock;
+  return [
+    anchored(removed, 0, removed.lines.length - 1, []),
+    anchored(target, 0, target.lines.length - 1, replacement),
+  ];
+}
+
+/**
+ * Adds a single media embed to a text-only block on `mediaSide` (`"left"` or `"right"`), placing
+ * the block's existing text on the opposite side. Enforces the same `+++`/`cols`/round-trip checks
+ * as `planMergeTextAndMedia` and never discards text via `blockLines`.
+ */
+export function planAddMediaToTextBlock(
+  textBlock: V2Block,
+  embed: V2Embed,
+  mediaSide: TextSide,
+  itemSettings?: Partial<Pick<LayoutItem, "caption" | "captionScale" | "height">>,
+): BlockEdit | null {
+  if (!isEditable(textBlock) || !isTextBlock(textBlock) || !textBlock.leftText) {
+    return null;
+  }
+  const textModel = modelFromBlock(textBlock);
+  if (textModel.cols !== null || textColumnBreaks(textBlock.leftText.lines.join("\n")).length > 0) {
+    return null;
+  }
+
+  const nextLeft = mediaSide === "right" ? textBlock.leftText.lines : [];
+  const nextRight = mediaSide === "left" ? textBlock.leftText.lines : [];
+  const isV3 = embed.kind === "mermaid" || embed.kind === "web";
+  const extra = unknownExtra(textBlock);
+  if (isV3 && Object.hasOwn(extra, "kind")) {
+    return null;
+  }
+  const caption = itemSettings?.caption ?? null;
+  const item: LayoutItem = {
+    embed,
+    ...(embed.kind === "web" ? { height: itemSettings?.height ?? null } : {}),
+    weight: null,
+    caption,
+    ...(caption ? { captionScale: itemSettings?.captionScale ?? null } : {}),
+  };
+  const row: LayoutRow = {
+    items: [item],
+    height: null,
+    width: null,
+    align: null,
+    offset: null,
+    captionAlign: null,
+    extra: {},
+  };
+  const mergedModel: LayoutModel = {
+    ...(isV3 ? { version: 3 as const } : {}),
+    rows: [row],
+    caption: null,
+    width: null,
+    frameWidth: null,
+    wrap: null,
+    skip: null,
+    text: {
+      left: nextLeft.length > 0 ? nextLeft.join("\n") : null,
+      right: nextRight.length > 0 ? nextRight.join("\n") : null,
+    },
+    valign: null,
+    allText: false,
+    cols: null,
+    gap: null,
+    textAlign: textModel.textAlign,
+    size: textModel.size,
+    align: null,
+    frameOffset: null,
+    extra,
+  };
+
+  const meta = metaFromModel(mergedModel);
+  const mediaLines = serializeBlock(meta, [[embed]]).slice(1, -1);
+  const replacement = [
+    serializeOpener(meta),
+    ...nextLeft,
+    ...mediaLines,
+    ...keepListOpen(nextRight),
+    CLOSE_LINE,
+  ];
+  if (!blockReadsBack(replacement, meta.version, [[embed]], nextLeft, nextRight)) {
+    return null;
+  }
+  return anchored(textBlock, 0, textBlock.lines.length - 1, replacement);
+}
+
+/** Original media lines of `block`, adding PDF row markers when a crop-only block gains side text. */
+function mediaLinesOf(block: V2Block): string[] {
+  const first = block.rows[0];
+  const last = block.rows[block.rows.length - 1];
+  if (!first || !last) {
+    return [];
+  }
+  const start = first.line - block.openLine;
+  const end = (last.endLine ?? last.line) - block.openLine;
+  const unmarkedPdf = new Map<number, readonly V2Embed[]>();
+  for (const row of block.rows) {
+    if (row.endLine === undefined && row.embeds.some((embed) => embed.kind === "pdf")) {
+      const offset = row.line - block.openLine;
+      const rawLine = block.lines[offset] ?? "";
+      if (!rawLine.includes("<!-- vml-pdf-row -->")) {
+        unmarkedPdf.set(offset, row.embeds);
+      }
+    }
+  }
+  return block.lines.slice(start, end + 1).map((line, index) => {
+    const embeds = unmarkedPdf.get(start + index);
+    return embeds ? markMediaRow(line, embeds) : line;
+  });
 }
 
 /** The lines right above and below a block in the note, as far as they are known. */

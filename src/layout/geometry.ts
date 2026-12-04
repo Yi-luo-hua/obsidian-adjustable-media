@@ -1,5 +1,5 @@
-import type { WrapSide } from "../format/v2.ts";
-import { frameOffset, hasTextColumns, type LayoutModel, type MoveTarget } from "./model.ts";
+import type { TextSide, WrapSide } from "../format/v2.ts";
+import { frameOffset, hasTextColumns, isTextOnly, type LayoutModel, type MoveTarget } from "./model.ts";
 
 /** Which edge moves when a block grows, and how far its width changes per pointer pixel. */
 export function frameResizeDirection(model: LayoutModel): number {
@@ -35,6 +35,100 @@ export interface ItemBox {
   row: number;
   index: number;
   rect: Rect;
+}
+
+export interface TextColumnBox {
+  side: TextSide;
+  rect: Rect;
+}
+
+export interface BlockMergePlan {
+  /** Half of the hovered target block where the drop indicator appears. */
+  hoverSide: TextSide;
+  /** Side of the merged layout that holds the text column. */
+  textSide: TextSide;
+  /** Which block stays in place in the document. */
+  keep: "media" | "text";
+}
+
+/** Which text column of the same media+text block lies under `(x, y)` during an internal swap drag. */
+export function swapTextTarget(x: number, y: number, columns: readonly TextColumnBox[]): TextSide | null {
+  return columns.find((col) => contains(col.rect, x, y))?.side ?? null;
+}
+
+/**
+ * Evaluates a text-column grip drag at `(x, y)` against its own block. Inside `rootRect`, hovering
+ * the media column or opposite side returns the swap highlight rect; staying over the dragged text
+ * column itself stays a no-op (`insideRoot: true, swapRect: null`); leaving `rootRect` switches to
+ * detaching into paragraph gaps (`insideRoot: false`).
+ */
+export function textColumnSwapTarget(
+  x: number,
+  y: number,
+  side: TextSide,
+  rootRect: Rect,
+  mediaRect: Rect | null,
+  rtl = false,
+): { insideRoot: boolean; swapRect: Rect | null } {
+  if (!contains(rootRect, x, y)) {
+    return { insideRoot: false, swapRect: null };
+  }
+  const mid = (rootRect.left + rootRect.right) / 2;
+  if ((side === "left") !== rtl) {
+    const split = mediaRect ? mediaRect.left : mid;
+    if (x >= split) {
+      return {
+        insideRoot: true,
+        swapRect: { left: split, right: rootRect.right, top: rootRect.top, bottom: rootRect.bottom },
+      };
+    }
+  } else {
+    const split = mediaRect ? mediaRect.right : mid;
+    if (x <= split) {
+      return {
+        insideRoot: true,
+        swapRect: { left: rootRect.left, right: split, top: rootRect.top, bottom: rootRect.bottom },
+      };
+    }
+  }
+  return { insideRoot: true, swapRect: null };
+}
+
+/** Left or right half of `rect` when `(x, y)` lies inside it, or null outside. */
+export function textBlockDropSide(x: number, y: number, rect: Rect): TextSide | null {
+  if (!contains(rect, x, y)) {
+    return null;
+  }
+  return x < (rect.left + rect.right) / 2 ? "left" : "right";
+}
+
+/**
+ * Plans a whole-block merge target when dragging `source` over `target` at `(x, y)` inside
+ * `targetRect`: text-only onto a media block (or an empty side of a media+text block), or
+ * media-only onto a text-only block.
+ */
+export function blockMergeDrop(
+  x: number,
+  y: number,
+  targetRect: Rect,
+  source: LayoutModel,
+  target: LayoutModel,
+): BlockMergePlan | null {
+  const hoverSide = textBlockDropSide(x, y, targetRect);
+  if (!hoverSide) {
+    return null;
+  }
+  if (isTextOnly(source) && target.rows.length > 0) {
+    const occupied = hoverSide === "left" ? target.text.left !== null : target.text.right !== null;
+    if (occupied) {
+      return null;
+    }
+    return { hoverSide, textSide: hoverSide, keep: "media" };
+  }
+  if (source.rows.length > 0 && !hasTextColumns(source) && isTextOnly(target)) {
+    return { hoverSide, textSide: hoverSide === "left" ? "right" : "left", keep: "text" };
+  }
+  return null;
 }
 
 const EDGE_BAND_RATIO = 0.25;

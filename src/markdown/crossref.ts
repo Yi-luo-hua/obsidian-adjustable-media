@@ -109,12 +109,17 @@ function captionHtml(target: RefTarget, language: RefLanguage): string {
  * caption's number; references read as their targets; an equation's label gets its number as a tag,
  * unless the equation has a tag already. Code stays as written.
  */
-export function numberMarkdown(markdown: string, index: RefIndex, language: RefLanguage): string {
+export function numberMarkdown(
+  markdown: string,
+  index: RefIndex,
+  language: RefLanguage,
+  leadingContext: LineContext = "text",
+): string {
   if (!mayHaveRefs(markdown)) {
     return markdown;
   }
   const lines = markdown.split("\n");
-  const contexts = scanMarkdownLines(lines);
+  const { contexts, leadingMathEnd } = scanWithLeadingContext(lines, leadingContext);
   const result = [...lines];
   const prefixes = new Map<number, string>();
 
@@ -126,8 +131,9 @@ export function numberMarkdown(markdown: string, index: RefIndex, language: RefL
         mathStart = at;
       }
       const trimmed = line.trim();
-      const singleLine = trimmed.startsWith("$$") && trimmed.slice(2).includes("$$");
-      if (singleLine || contexts[at + 1] !== "math" || trimmed.endsWith("$$") && at > mathStart) {
+      const closesLeading = at === leadingMathEnd;
+      const singleLine = !closesLeading && trimmed.startsWith("$$") && trimmed.slice(2).includes("$$");
+      if (closesLeading || singleLine || contexts[at + 1] !== "math" || (trimmed.endsWith("$$") && at > mathStart)) {
         tagEquation(result, mathStart, at, index);
         mathStart = -1;
       }
@@ -172,9 +178,9 @@ export function equationLabel(tex: string): string | undefined {
  * The label of each display equation of `markdown`, in order, null for one without; code aside. The
  * drawn equations come in the same order, which tells which one a reference goes to.
  */
-export function equationLabels(markdown: string): Array<string | null> {
+export function equationLabels(markdown: string, leadingContext: LineContext = "text"): Array<string | null> {
   const lines = markdown.split("\n");
-  const contexts = scanMarkdownLines(lines);
+  const { contexts, leadingMathEnd } = scanWithLeadingContext(lines, leadingContext);
   const labels: Array<string | null> = [];
   let open = false;
   lines.forEach((line, at) => {
@@ -185,9 +191,13 @@ export function equationLabels(markdown: string): Array<string | null> {
     const trimmed = line.trim();
     if (!open) {
       labels.push(null);
-      // A block that closes on its first line is done with it.
-      open = !(trimmed.startsWith("$$") && trimmed.length >= 4 && trimmed.slice(2).includes("$$"));
-    } else if (trimmed.endsWith("$$")) {
+      if (at === leadingMathEnd) {
+        open = false;
+      } else {
+        // A block that closes on its first line is done with it.
+        open = !(at > leadingMathEnd && trimmed.startsWith("$$") && trimmed.length >= 4 && trimmed.slice(2).includes("$$"));
+      }
+    } else if (at === leadingMathEnd || trimmed.endsWith("$$")) {
       open = false;
     }
     const label = new RegExp(EQUATION_LABEL.source).exec(line)?.[1];
@@ -265,4 +275,63 @@ function mapOutsideCode(line: string, map: (part: string) => string): string {
     cursor = at + match[0].length;
   }
   return result + map(line.slice(cursor));
+}
+
+const CLOSING_FENCE = /^(?:[ \t]*>)*[ \t]*(?:`{3,}|~{3,})[ \t]*$/;
+
+/** Scans lines when a selection begins already inside a non-text construct. */
+function scanWithLeadingContext(
+  lines: readonly string[],
+  leadingContext: LineContext,
+): { contexts: LineContext[]; leadingMathEnd: number } {
+  if (leadingContext === "text" || lines.length === 0) {
+    return { contexts: scanMarkdownLines(lines), leadingMathEnd: -1 };
+  }
+  let exit = -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = (lines[i] ?? "").replace(/\r$/, "");
+    if (closesLeadingConstruct(line, leadingContext)) {
+      exit = i;
+      break;
+    }
+  }
+  const leadingEnd = exit >= 0 ? exit : lines.length - 1;
+  const contexts: LineContext[] = new Array<LineContext>(leadingEnd + 1).fill(leadingContext);
+  if (exit >= 0 && exit + 1 < lines.length) {
+    // Prepend a blank text line so a subsequent `---` is never misread as YAML frontmatter.
+    contexts.push(...scanMarkdownLines(["", ...lines.slice(exit + 1)]).slice(1));
+  }
+  return {
+    contexts,
+    leadingMathEnd: leadingContext === "math" ? leadingEnd : -1,
+  };
+}
+
+function closesLeadingConstruct(line: string, context: Exclude<LineContext, "text">): boolean {
+  switch (context) {
+    case "frontmatter":
+      return line.trimEnd() === "---";
+    case "math":
+      return line.trimEnd().endsWith("$$");
+    case "code":
+      return CLOSING_FENCE.test(line);
+    case "comment": {
+      const close = line.indexOf("-->");
+      if (close >= 0) {
+        return !opensHtmlComment(line.slice(close + 3));
+      }
+      return (outsideCode(line).split("%%").length - 1) % 2 === 1;
+    }
+  }
+}
+
+function opensHtmlComment(text: string): boolean {
+  let searchFrom = 0;
+  for (;;) {
+    const open = text.indexOf("<!--", searchFrom);
+    if (open < 0) return false;
+    const close = text.indexOf("-->", open + 4);
+    if (close < 0) return true;
+    searchFrom = close + 3;
+  }
 }

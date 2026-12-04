@@ -127,13 +127,17 @@ test("an embed followed by other text is text, and fits in a text block", () => 
   assert.ok(plan.fits);
 });
 
-test("a text block is unwrapped to its text, never merged, and joined by no new media", () => {
+test("a text block is unwrapped to its text, merges with adjacent media-only blocks, and is joined by no auto-converted media", () => {
   const found = block(note);
   assert.deepEqual(apply(note, [planUnwrap(found)]), ["前文", "## 旁注", "", "一段文字，", "- 列表", "后文"]);
 
   const lines = ["<!-- vml -->", "文字", "<!-- /vml -->", "", "<!-- vml -->", "![[a.png]]", "<!-- /vml -->"];
-  assert.equal(planMergeWithNext(lines, 0), null);
+  const merged = planMergeWithNext(lines, 0);
+  assert.ok(merged);
+  assert.deepEqual(applyLineChanges(lines, [merged]), ["<!-- vml -->", "文字", "![[a.png]]", "<!-- /vml -->"]);
   assert.equal(planMergeWithNext(lines, 5), null);
+  const twoTexts = ["<!-- vml -->", "甲", "<!-- /vml -->", "", "<!-- vml -->", "乙", "<!-- /vml -->"];
+  assert.equal(planMergeWithNext(twoTexts, 0), null);
 
   const dropped = ["<!-- vml -->", "文字", "<!-- /vml -->", "![[b.png]]"];
   const change = planWrap(dropped, [3], { mergeWithPrevious: true });

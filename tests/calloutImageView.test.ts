@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as callouts from "../src/layout/calloutImages.ts";
+import * as mediaUrl from "../src/layout/mediaUrl.ts";
 import { mockedModule } from "./support/mockedModule.ts";
 
 async function readingHarness() {
@@ -13,7 +14,8 @@ async function readingHarness() {
       obsidian: { MarkdownRenderChild: class { register() {} } },
       "@codemirror/view": {},
       "../layout/calloutImages.ts": { ...callouts, calloutImages(lines: string[]) { parses++; return callouts.calloutImages(lines); } },
-      "../layout/writeBack.ts": {}, "./media.ts": {}, "./messages.ts": {}, "./pointer.ts": {}, "./windows.ts": {},
+      "../layout/mediaUrl.ts": mediaUrl,
+      "../layout/writeBack.ts": {}, "./media.ts": {}, "./mediaRefresh.ts": { trackLiveMedia: () => () => {} }, "./messages.ts": {}, "./pointer.ts": {}, "./windows.ts": {},
     });
   module.registerCalloutImages({
     app: {}, registerMarkdownPostProcessor(callback: typeof process) { process = callback; },

@@ -139,6 +139,26 @@ const MESSAGES = {
     zh: "移出布局块",
     en: "Move out of layout",
   },
+  copyImage: {
+    zh: "复制图片",
+    en: "Copy image",
+  },
+  copyEmbed: {
+    zh: "复制嵌入",
+    en: "Copy embed",
+  },
+  copiedImage: {
+    zh: "已复制图片。",
+    en: "Image copied.",
+  },
+  copiedEmbed: {
+    zh: "已复制嵌入。",
+    en: "Embed copied.",
+  },
+  copyImageFailed: {
+    zh: "复制图片失败。",
+    en: "Could not copy image.",
+  },
   wrapNone: {
     zh: "不环绕文字",
     en: "No text wrap",
@@ -226,6 +246,42 @@ const MESSAGES = {
   moveLayout: {
     zh: "拖动以移动布局块",
     en: "Drag to move the layout",
+  },
+  moveHere: {
+    zh: "移到这里",
+    en: "Move here",
+  },
+  swapTextMedia: {
+    zh: "交换图文位置",
+    en: "Swap media and text",
+  },
+  detachText: {
+    zh: "拆出独立文字块",
+    en: "Detach text to block",
+  },
+  detachTextLeft: {
+    zh: "拆出左侧文字块",
+    en: "Detach left text",
+  },
+  detachTextRight: {
+    zh: "拆出右侧文字块",
+    en: "Detach right text",
+  },
+  detachTextHere: {
+    zh: "拆出文字块到这里",
+    en: "Detach text here",
+  },
+  mergeLeft: {
+    zh: "合并到左侧",
+    en: "Merge to left",
+  },
+  mergeRight: {
+    zh: "合并到右侧",
+    en: "Merge to right",
+  },
+  cannotMergeTextMedia: {
+    zh: "当前文字块与媒体块无法直接合并（可能包含分栏、冲突设置或独立媒体行）。",
+    en: "Cannot merge this text block with media because it uses multiple columns, conflicting settings, or standalone media lines.",
   },
   dropSkip: {
     zh: "下移 {lines} 行",
@@ -462,13 +518,297 @@ const MESSAGES = {
     zh: "移除所有笔记中的布局块注释…",
     en: "Remove layout comments from all notes…",
   },
+  cmdExportPng: {
+    zh: "导出为 PNG",
+    en: "Export as PNG",
+  },
+  cmdPreviewPrint: {
+    zh: "预览纸面排版",
+    en: "Preview print layout",
+  },
+  menuExportPreview: {
+    zh: "导出预览…",
+    en: "Export preview…",
+  },
+  menuExportSelectionPng: {
+    zh: "将选区导出为 PNG…",
+    en: "Export selection as PNG…",
+  },
+  printPreviewTitle: {
+    zh: "纸面排版预览：{title}",
+    en: "Print layout preview: {title}",
+  },
+  exportPreviewTitle: {
+    zh: "导出预览：{title}",
+    en: "Export preview: {title}",
+  },
+  exportPreviewTitleSelection: {
+    zh: "导出预览：{title}（选区）",
+    en: "Export preview: {title} (selection)",
+  },
+  exportPreviewTabPdf: {
+    zh: "PDF",
+    en: "PDF",
+  },
+  exportPreviewTabPng: {
+    zh: "PNG",
+    en: "PNG",
+  },
+  exportPreviewActionPdf: {
+    zh: "打开 Obsidian 的 PDF 导出…",
+    en: "Open Obsidian PDF export…",
+  },
+  exportPreviewActionPng: {
+    zh: "导出 PNG",
+    en: "Export PNG",
+  },
+  exportPreviewPdfHandoffFailed: {
+    zh: "未能打开 Obsidian 的 PDF 导出窗口，请从笔记菜单手动导出。",
+    en: "Could not open Obsidian's PDF export dialog. Use the note menu instead.",
+  },
+  exportPreviewPdfMatchHint: {
+    zh: "请在下一窗口选择相同设置：{paper} · {orientation} · {margin} · {scale}",
+    en: "Choose the same settings next: {paper} · {orientation} · {margin} · {scale}",
+  },
+  exportPreviewPngRendering: {
+    zh: "正在渲染 PNG 预览…",
+    en: "Rendering PNG preview…",
+  },
+  exportPreviewPngFailed: {
+    zh: "PNG 预览渲染失败，请重试。",
+    en: "Could not render PNG preview. Please try again.",
+  },
+  exportPreviewPngGuideLabel: {
+    zh: "第 {part} 张",
+    en: "Part {part}",
+  },
+  exportPreviewPngSelectionPrefix: {
+    zh: "仅选区",
+    en: "Selection",
+  },
+  exportPreviewPngSummarySingle: {
+    zh: "预计 {width} × {height} px",
+    en: "Est. {width} × {height} px",
+  },
+  exportPreviewPngSummaryParts: {
+    zh: "预计 {width} × {height} px · {count} 张",
+    en: "Est. {width} × {height} px · {count} parts",
+  },
+  exportPreviewPngClampedHint: {
+    zh: "受当前窗口宽度限制，实际按 {width} px 排版",
+    en: "Clamped to current window width ({width} px)",
+  },
+  exportPreviewDestShortDialog: {
+    zh: "选择保存位置…",
+    en: "Save dialog…",
+  },
+  exportPreviewDestShortVault: {
+    zh: "库内附件目录",
+    en: "Vault folder",
+  },
+  printPreviewPaper: {
+    zh: "纸张",
+    en: "Paper",
+  },
+  printPreviewPaperA3: {
+    zh: "A3",
+    en: "A3",
+  },
+  printPreviewPaperA4: {
+    zh: "A4",
+    en: "A4",
+  },
+  printPreviewPaperA5: {
+    zh: "A5",
+    en: "A5",
+  },
+  printPreviewPaperLegal: {
+    zh: "Legal",
+    en: "Legal",
+  },
+  printPreviewPaperLetter: {
+    zh: "Letter",
+    en: "Letter",
+  },
+  printPreviewPaperTabloid: {
+    zh: "Tabloid",
+    en: "Tabloid",
+  },
+  printPreviewOrientation: {
+    zh: "方向",
+    en: "Orientation",
+  },
+  printPreviewPortrait: {
+    zh: "纵向",
+    en: "Portrait",
+  },
+  printPreviewLandscape: {
+    zh: "横向",
+    en: "Landscape",
+  },
+  printPreviewMargin: {
+    zh: "页边距",
+    en: "Margins",
+  },
+  printPreviewMarginDefault: {
+    zh: "默认",
+    en: "Default",
+  },
+  printPreviewMarginSmall: {
+    zh: "小",
+    en: "Minimum",
+  },
+  printPreviewMarginNone: {
+    zh: "无",
+    en: "None",
+  },
+  printPreviewScale: {
+    zh: "缩放",
+    en: "Scale",
+  },
+  printPreviewGuideLabel: {
+    zh: "约第 {page} 页",
+    en: "~ Page {page}",
+  },
+  printPreviewRendering: {
+    zh: "正在按目标纸宽渲染…",
+    en: "Rendering at target print width…",
+  },
+  printPreviewEmpty: {
+    zh: "当前笔记没有可预览的正文内容。",
+    en: "Nothing to preview in the current note.",
+  },
+  printPreviewFailed: {
+    zh: "纸面预览渲染失败，请重试。",
+    en: "Could not render print preview. Please try again.",
+  },
+  printPreviewDowngradesLabel: {
+    zh: "纸面降级：",
+    en: "Print downgrades:",
+  },
+  printPreviewUnfloatedCount: {
+    zh: "{count} 处浮动转顺流",
+    en: "{count} unfloated",
+  },
+  printPreviewStackedCount: {
+    zh: "{count} 处分栏转堆叠",
+    en: "{count} stacked",
+  },
+  printPreviewJumpUnfloated: {
+    zh: "浮动 #{index}",
+    en: "Unfloated #{index}",
+  },
+  printPreviewJumpStacked: {
+    zh: "堆叠 #{index}",
+    en: "Stacked #{index}",
+  },
+  printPreviewJumpTitle: {
+    zh: "定位并高亮该降级布局块",
+    en: "Scroll to and highlight this downgraded layout block",
+  },
+  exportPngPreparing: {
+    zh: "正在渲染页面准备导出 PNG…",
+    en: "Rendering note for PNG export…",
+  },
+  exportPngCapturing: {
+    zh: "正在截取 PNG（{current}/{total}）…",
+    en: "Capturing PNG ({current}/{total})…",
+  },
+  exportPngSaving: {
+    zh: "正在保存 PNG…",
+    en: "Saving PNG…",
+  },
+  exportPngBusy: {
+    zh: "已有 PNG 导出正在进行，请等待完成或取消后再试。",
+    en: "A PNG export is already in progress. Wait for it to finish or cancel it first.",
+  },
+  exportPngEmpty: {
+    zh: "当前笔记没有可导出的内容。",
+    en: "Nothing to export in the current note.",
+  },
+  exportPngEmptySelection: {
+    zh: "当前选区没有可导出的内容。",
+    en: "The current selection has nothing to export.",
+  },
+  exportPngSaved: {
+    zh: "已导出 PNG：{path}",
+    en: "Exported PNG: {path}",
+  },
+  exportPngSavedParts: {
+    zh: "已导出 {count} 张 PNG：{first} … {last}",
+    en: "Exported {count} PNG files: {first} … {last}",
+  },
+  exportPngCanceled: {
+    zh: "已取消 PNG 导出。",
+    en: "PNG export canceled.",
+  },
+  exportPngPartialCanceledOne: {
+    zh: "已取消 PNG 导出；取消前已保存 1 张：{path}",
+    en: "PNG export canceled. Saved 1 file before canceling: {path}",
+  },
+  exportPngPartialCanceledMany: {
+    zh: "已取消 PNG 导出；取消前已保存 {count} 张：{first} … {last}",
+    en: "PNG export canceled. Saved {count} files before canceling: {first} … {last}",
+  },
+  exportPngFailed: {
+    zh: "PNG 导出失败，请重试。",
+    en: "PNG export failed. Please try again.",
+  },
+  exportPngPartialFailedOne: {
+    zh: "PNG 导出未完成；失败前已保存 1 张：{path}",
+    en: "PNG export failed before finishing. Saved 1 file: {path}",
+  },
+  exportPngPartialFailedMany: {
+    zh: "PNG 导出未完成；失败前已保存 {count} 张：{first} … {last}",
+    en: "PNG export failed before finishing. Saved {count} files: {first} … {last}",
+  },
+  exportPngDesktopOnly: {
+    zh: "导出为 PNG 仅支持桌面版 Obsidian。",
+    en: "Export as PNG is only available on desktop.",
+  },
+  exportPngWidth: {
+    zh: "排版宽度",
+    en: "Width",
+  },
+  exportPngPadding: {
+    zh: "留白",
+    en: "Padding",
+  },
+  exportPngPadding0: {
+    zh: "0 px",
+    en: "0 px",
+  },
+  exportPngPadding16: {
+    zh: "16 px",
+    en: "16 px",
+  },
+  exportPngPadding32: {
+    zh: "32 px（默认）",
+    en: "32 px (default)",
+  },
+  exportPngPadding48: {
+    zh: "48 px",
+    en: "48 px",
+  },
+  exportPngDestination: {
+    zh: "保存位置",
+    en: "Save location",
+  },
+  exportPngDialogTitle: {
+    zh: "导出为 PNG",
+    en: "Export as PNG",
+  },
+  exportPngDialogUnavailable: {
+    zh: "无法打开系统保存对话框，请改选保存到库内附件目录。",
+    en: "Could not open the system save dialog. Try saving to the vault attachment folder instead.",
+  },
   wrapNothing: {
     zh: "选中的内容不能包成布局块：它已经在布局块里，含有代码、公式或注释，文字夹在两行图片之间，或者从缩进的行开始、只有缩进的图片行（它们属于列表或缩进代码）。",
     en: "The selection cannot be wrapped: it is already in a layout, holds code, math or comments, has text between two rows of media, or starts on an indented line or holds only indented media lines (part of a list or indented code).",
   },
   mergeNothing: {
-    zh: "光标所在的布局块后面没有紧挨着的布局块，或者其中一个块不能编辑、带有文字，或者后一个块的整体设置（宽度、环绕等）和这个块不同。",
-    en: "There is no layout block right after this one, one of the two cannot be edited or has text beside its media, or the next block's own settings (width, wrapping and so on) differ from this one's.",
+    zh: "光标所在的布局块后面没有紧挨着的布局块，或者其中一个块不能编辑、已是图文并排块、同为纯文字块，或者两个块的设置不兼容。",
+    en: "There is no layout block right after this one, one of the two cannot be edited or already has text beside its media, both are text-only blocks, or their settings are incompatible.",
   },
   unwrapNothing: {
     zh: "光标不在布局块里。",

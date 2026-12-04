@@ -71,7 +71,7 @@ V2 的 `rows[i]` 对应块内第 i 行媒体，文字行不算在内。V3 媒体
 | `align` | 块 | 不环绕、比容器窄的块放在哪里：`center`、`right`（图片块及设置了 `frameWidth` 的图文块也适用） | 靠左 |
 | `frameOffset` | 块 | 不环绕时，整个框左侧的空白占剩余空间的比例。有此值时优先于 `align` | 0～1 |
 | `caption` | 媒体块 | 整个布局下方的图注，包含 Markdown `text`，可选 `align` 和 `scale` | 无图注；居中，字号与单项图注相同 |
-| `height` | 行 | 行高（px） | 220；80～900 |
+| `height` | 行 | 行高（px） | 220（仅作非比例行／估算回退；多图比例行未设 `height` 时按容器宽等比铺满）；80～900 |
 | `widths` | 多图行 | 各列宽度比例，按嵌入顺序 | 按媒体宽高比分配 |
 | `width` | 单图行 | 占所在行宽度的比例 | 嵌入里写的尺寸，否则原图大小；0.1～1 |
 | `align` | 单图行 | `left` / `center` / `right` | `center` |
@@ -90,7 +90,7 @@ V2 的 `rows[i]` 对应块内第 i 行媒体，文字行不算在内。V3 媒体
 
 旧版本不认识 `type`、`cols`、`gap`、`textAlign`、`size` 和块级 `align`，写回时原样保留。
 
-有文字栏的块不浮动：它的 `wrap` 和 `skip` 留在注释里、写回时原样保留，但不起作用；菜单里不提供环绕选项，整块移动时也只能放在段落之间。旧版本插件把有文字栏的块判为无效，交给 Obsidian 按普通 Markdown 显示，不会改写它。没有插件时，文字和图片按书写顺序上下排列。
+有文字栏的块不浮动：它的 `wrap` 和 `skip` 留在注释里、写回时原样保留，但不起作用；菜单里不提供环绕选项，整块移动时也只能放在段落之间（落点显示「移到这里」，落在原位不画假落点；带 `frameWidth` 窄块横向起拖后大幅纵向拖动时平滑切入整块纵拖）。旧版本插件把有文字栏的块判为无效，交给 Obsidian 按普通 Markdown 显示，不会改写它。没有插件时，文字和图片按书写顺序上下排列。实时预览支持通过菜单「交换图文位置」或将块内媒体拖到同块文字栏上直接对调左右文字（`planSwapTextSides`），也支持通过右键菜单「拆出独立文字块」或拖动文字栏把手（`.vml-text__grip`）将文字栏拆为独立 V2 文字块并放到块前、块后或任意段落间隙（拖至同块对侧则按布局 RTL／LTR 方向判定对调图文位置；`planDetachTextColumn` 会拒绝拆出含顶格 `+++` 的文字栏以防普通正文变成手动分栏，均做 `findV2Blocks` 往返校验，不改存储格式）。
 
 图文块支持外框独立缩放：`frameWidth` 只控制整个图文块，既有 `width` 仍控制图片栏占图文块的比例；外框侧边／底角调整整体尺寸，图片栏侧边／底边继续调整栏宽／媒体行尺寸。文字保持字号并随宽度重新换行。
 
@@ -183,7 +183,7 @@ $$
 
 | 模块 | 职责 |
 | --- | --- |
-| `src/markdown/lineContext.ts` | 单遍扫描，判断每一行是正文、代码、frontmatter、公式还是注释 |
+| `src/markdown/lineContext.ts` | 单遍扫描，判断每一行是正文、代码、frontmatter、公式还是注释，并为截断代码围栏选区提供 `resumeCodeFence` 续接包装 |
 | `src/markdown/columnStyle.ts`、`columnEditing.ts` | 文字栏编辑器的实时预览样式类与隐藏标记、快捷键、回车续行、加粗／链接／列表／标题改写 |
 | `src/markdown/textColumns.ts` | 解析顶格 `+++` 手动文字分栏标记（忽略代码／公式／注释／缩进与列表内标记） |
 | `src/markdown/crossref.ts` | 图、表、公式的标签、编号和引用：收集标签，把 Markdown 改写成带编号的样子 |
@@ -193,19 +193,23 @@ $$
 | `src/editor/editorLike.ts`、`editorInfo.ts` | 编辑器抽象接口与安全的 `MarkdownView.editor` getter 读取隔离 |
 | `src/layout/model.ts` | 布局模型和操作：移动、插入、移除、行高、网页独立高度、列宽、单图位置、框宽／整体缩放、图注与字号、环绕与错开行数、竖直对齐 |
 | `src/layout/drawn.ts`、`documentSnapshot.ts`、`sourceAssertions.ts`、`blockIdentity.ts` | 来源快照、运行期块与正文边界身份、内容／浮动依赖指纹、只读断言 |
-| `src/layout/viewProjection.ts`、`changeScan.ts`、`convergenceBudget.ts`、`cursorHighlight.ts` | 每窗格状态与带环境签名的尺寸缓存、变更扫描与边框高亮状态 |
+| `src/layout/viewProjection.ts`、`changeScan.ts`、`convergenceBudget.ts`、`cursorHighlight.ts`、`mediaUrl.ts` | 每窗格状态与带环境签名的尺寸缓存、变更扫描、边框高亮状态与媒体规范键／缓存刷新 URL 工具 |
 | `src/layout/edits.ts`、`placement.ts`、`plainEmbed.ts`、`calloutImages.ts` | 行级修改规划、整块移动与水平定位、块外嵌入提取、Callout 单图定位与规划 |
-| `src/layout/geometry.ts`、`floatOrder.ts`、`wrapGaps.ts`、`editorTransaction.ts` | 拖拽落点、列宽与吸附计算、共享锚点浮动顺序、环绕占位与替身规划、隔离的编辑器事务 |
-| `src/layout/writeBack.ts` | 唯一的笔记写入入口（校验原文后走编辑器事务或 `vault.process`） |
-| `src/view/` | 布局共享渲染（`layoutView.ts`、`printView.ts`）、实时预览与交互（`livePreview.ts`、`interactions.ts`、`blockDrag.ts`、`calloutImages.ts`、`plainDrag.ts`、`plainWebEmbeds.ts`、`imageMenu.ts`、`tableMenu.ts`、`mediaViewer.ts`、`captionModal.ts`、`textLayoutModal.ts`）、媒体适配（`media.ts`、`excalidraw.ts`、`webEmbed.ts`、`videoSource.ts`）、文字栏就地编辑（`textEditing.ts`、`columnEditor.ts`、`columnKeys.ts`、`columnWidgets.ts`、`hangingIndent.ts`、`linkSuggest.ts`）、阅读环绕维护（`wrapGuard.ts`、`readingView.ts`、`readingWrap.ts`、`readingLists.ts`、`readingParagraphs.ts`、`readingQuotes.ts`、`modeScroll.ts`）、宿主/窗格/跨窗口适配（`viewEnvironment.ts`、`obsidianInternals.ts`、`windows.ts`）与双语文案（`messages.ts`） |
+| `src/layout/geometry.ts`、`rowGeometry.ts`、`floatOrder.ts`、`wrapGaps.ts`、`editorTransaction.ts` | 拖拽落点、列宽与吸附计算、三端统一多图行静态比例盒几何、共享锚点浮动顺序、环绕占位与替身规划、隔离的编辑器事务 |
+| `src/layout/writeBack.ts` | 唯一的笔记写入入口（校验原文后走编辑器事务或 `vault.process`）与导出二进制附件写入（`allocateExportPaths`、`writeExportBinary`） |
+| `src/export/` | 静态导出类型契约（`contract.ts`）、全源码规划／选区切片／前导上下文／锚点与 Callout 对齐（`sourcePlan.ts`）、纸张／可打印版心几何和近似分页参考线计算（`paperPresets.ts`）与 PNG 导出参数规范化（`pngSettings.ts`） |
+| `src/desktop/` | 桌面端 PNG 导出原生像素分片拼接规划（`pngTiles.ts`）、延迟加载 `@electron/remote` 截图与系统保存对话框桥接（`electronCapture.ts`）与色块哨兵校验截图宿主（`capturePng.ts`） |
+| `src/view/` | 布局共享渲染（`layoutView.ts`）、静态导出核心与合作接口（`staticExport.ts`）、分页打印降级与适配（`printPagination.ts`、`printView.ts`）、只读统一导出预览弹窗（`printPreviewModal.ts`）、实时预览与交互（`livePreview.ts`、`interactions.ts`、`blockDrag.ts`、`calloutImages.ts`、`plainDrag.ts`、`plainWebEmbeds.ts`、`imageMenu.ts`、`imageCopy.ts`、`tableMenu.ts`、`mediaViewer.ts`、`captionModal.ts`、`textLayoutModal.ts`）、媒体适配（`media.ts`、`mediaRefresh.ts`、`excalidraw.ts`、`webEmbed.ts`、`videoSource.ts`）、文字栏就地编辑（`textEditing.ts`、`columnEditor.ts`、`columnKeys.ts`、`columnWidgets.ts`、`hangingIndent.ts`、`linkSuggest.ts`）、阅读环绕维护（`wrapGuard.ts`、`readingView.ts`、`readingWrap.ts`、`readingLists.ts`、`readingParagraphs.ts`、`readingQuotes.ts`、`modeScroll.ts`）、宿主/窗格/跨窗口适配（`viewEnvironment.ts`、`obsidianInternals.ts`、`windows.ts`）与双语文案（`messages.ts`） |
 | `src/guide/` | 首次引导、更新说明弹窗与离线示例笔记写入 |
 | `src/input/` | 拖入 / 粘贴后的自动转换（`autoConvert.ts`、`insertion.ts`） |
-| `src/commands/` | 命令与选区／表格／分栏标记修改规划（`register.ts`、`plans.ts`、`tablePlans.ts`、`textColumnBreak.ts`） |
+| `src/commands/` | 命令与选区／表格／分栏标记修改规划（`register.ts`、`plans.ts`、`tablePlans.ts`、`textColumnBreak.ts`）及桌面端 PNG 导出命令（`exportPng.ts`） |
 | `src/settings.ts` | 插件设置读写与设置页（`VmlSettingTab`） |
 
 数据流：笔记文本 → `lineContext` → `v2` 解析出块 → `model` → 视图渲染；用户操作 → `model` 的操作函数得到新模型 → `edits` 规划修改 → `writeBack` 写入 → Obsidian 重新渲染。
 
 解析、布局模型、修改规划等纯逻辑由 `tests/` 直接导入测试。宿主相关代码包括 `src/view/`、`src/input/autoConvert.ts`、`src/commands/register.ts`、`src/settings.ts`、`src/guide/` 和写入入口 `src/layout/writeBack.ts`；`editorTransaction.ts` 等模块依赖 CodeMirror。需要直接由 Node 执行的纯模块不得以值导入 `obsidian`；宿主适配器测试通过显式模拟依赖加载，见 `tests/support/mockedModule.ts`。
+
+`src/view/imageCopy.ts` 负责布局项与图片查看器的只读复制（不修改笔记与存储格式）：桌面端通过延迟加载 Electron 剪贴板写入库内原图、`requestUrl` 拉取的无跨域远程图或 `fetch` 读取的本地 `app://` 资源字节；带非正常 EXIF 方向（标签 2～8）的 JPEG 与 Electron `nativeImage` 不原生支持的格式（WebP/AVIF/SVG/GIF/BMP）均优先从原始字节经 `createImageBitmap`/离屏 Canvas 转码为 PNG，避免跨域 `<img>` 画布污染。移动端向 `ClipboardItem` 同步传入 `Promise<Blob>` 保持手势激活。同时支持全类型嵌入源码复制及 `Ctrl/Cmd+C` 快捷键（要求选区折叠、不处于拖动/缩放/`vml-pointer-tracking` 状态，且 `isEditableTarget` 按最近 `[contenteditable]` 边界判定不在可编辑元素内）。`MediaViewer` 打开与切换时同样接入 `trackLiveMedia` / `liveMediaUrl`，附件原位更新后图片与复制源同步刷新。
 
 ## 3. 写入规则
 
@@ -220,7 +224,9 @@ $$
    相邻的左右环绕块共享锚点时，两个块的 `skip` 都表示从这个锚点往下的行数。拖动其中一个若会牵动另一个，就在同一次经原文校验的写入中，只调整受影响块的开始注释以记住它原来的显示高度；必要时把拖动的块整段搬到另一个块前后。媒体嵌入与块内文字仍逐字保留，整次拖动只占一步撤销。
 8. 在布局里直接编辑文字栏时，插件把文字栏编辑器里的文字写回这一栏自己的行：从这一栏的第一行到最后一行；这一侧还没有文字时，左栏插在开始注释后面，右栏插在结束注释前面；编辑器清空时去掉这些行。首尾的空行不写，只有一处例外：文字以列表结尾、下一行就是结束注释时，在它们之间留一个空行（见 1.1）。文字块只有一栏，不会被清空：清空时不写入，编辑器的框标红。每次写入同样锚定块的原文、核对后才写，而且写之前先检查：写入后这个块必须还能读回原来的开始注释、图片行和另一侧的文字，这一侧读回的正好是输入的文字。输入了只有图片的一行、代码围栏、`%%` 或布局注释这类会改变块结构的内容时不写入，编辑器的框标红并提示。
 9. 「把选中的内容包成布局块」命令：选中的非空行都是媒体嵌入时，照旧把嵌入合并成图片行（每行最多 4 个）。行首有缩进的图片行（列表项里的内容，或者缩进代码块）不作为图片行：只选了这种行时不包，图片菜单和自动转换也不处理；和文字一起选中时，整块写成 `"type":"text"` 的文字块，这些行原样作为文字保留。`lineContext` 不识别缩进代码块，作为图片行包进去会把图片拉出列表、把代码改成布局，重写图片行（例如移出布局块）时还会丢掉缩进。选区从缩进的行开始时也不包：这一行属于上面的列表项或缩进代码，包进去会把它拉出来。有文字的行则从第一个非空行到最后一个非空行原样包进去（中间的空行、代码、公式和注释都保留），只在前后加开始、结束注释：只有文字时写成 `"type":"text"` 的文字块；文字在图片前后时是文字栏；文字夹在两行图片之间时改为 `"type":"text"` 的文字块，图片是栏内的图。写入前检查：这些行不在任何布局块里，加注释后的笔记在这里读出恰好一个可编辑的块，正好包住这些行，其他块一个不多一个不少。所以选区只包含代码围栏、公式或多行注释的开头（结束注释会落进里面）、或者包含布局注释时不包。整行选择（Shift+↓ 或拖选）的终点落在下一行开头时，下一行不算在选区里。
-10. 有文字栏的块和文字块不参与合并：「与下一个布局块合并」命令拒绝合并，拖入、粘贴的新图片也不并入它，而是自成一个块。拖入、粘贴的新图片也不并入正上方浮动的块：并进去浮动会在正文旁边往下长，而拖到浮动下方的图片应进入正文的排列。否则一个块的文字会落到另一个块的两行图片之间，块就无效了。合并后的块沿用前一个块的块级设置，所以后一个块的每个块级字段（包括不认识的字段）都必须在前一个块里取同样的值，否则拒绝合并，不丢掉任何设置；行设置随各自的行一起保留。
+10. 已有文字栏的块之间、两个文字块之间不参与「与下一个布局块合并」；拖入、粘贴的新图片也不自动并入已有文字栏、文字块或正上方浮动的块，而是自成一个块。两个纯媒体块合并时沿用前一个块的块级设置，后一个块的每个块级字段（含不认识的字段）都须与前一个块一致，行设置随各自的行保留。
+
+    纯文字块与媒体块支持直接合并为图文块（`planMergeTextAndMedia`、`planAddMediaToTextBlock`，全部走一次事务与一步撤销并校验运行期 ID 和 `findV2Blocks` 往返）：可通过整块拖拽（文字块拖到媒体块或图文块空侧，或纯媒体块拖到文字块左／右侧）、将布局内媒体或块外媒体拖到文字块左／右侧，或对相邻的「文字块＋纯媒体块」执行「与下一个布局块合并」（文字在前落左栏，媒体在前落右栏）。合并会清除 `wrap`／`skip`／`type:"text"`／`cols`／`gap`，保留媒体行／图注／V3 格式、V2 未知 `kind` 与 `<= 0.8` 的 `width`（超限重置默认），继承文字块的 `textAlign`／`size`，并对右栏末尾列表补 `keepListOpen` 空行；若文字块含 `+++` 手动分栏、`cols` 多栏、冲突未知字段、携带自定义 `kind` 的文字块尝试升级为 V3 媒体（避免与 V3 `kind:"media"` 冲突），或移除 `type:"text"` 后因独立媒体／围栏导致 `findV2Blocks` 往返失败，则直接拒绝合并并零写入。
 11. 布局命令、图片包装菜单和自动转换统一把行修改转换为原文锚定的 BlockEdit，再经 `writeBack.ts` 提交。发起编辑器必须仍属于目标文件且处于编辑模式；能定位原生 CodeMirror 时使用隔离的布局事务，否则使用同一编辑器 API。批量移除只统计可编辑块。`resolveEdits` 也统一拒绝与不可编辑块相交的写入，不能通过手工构造修改绕过未知版本保护。
 
     实时预览中包装媒体或选区时，若原选区碰到改写范围，同一次事务将选区收起并把光标放在块后的空行，直接显示布局（块后没有空行时仅在目标末尾补换行）。远处光标及源码模式沿用原行为。
@@ -361,14 +367,19 @@ $$
 
 ### 4.4 iOS 视频与部件空白输入
 
-布局视频设置 `playsinline`，保留原生播放控件。`videoSource.ts` 沿用 Obsidian 的 `#t=0.001` 首帧定位，已有媒体片段参数不覆盖；只处理呈现 URL，不改笔记嵌入。播放器尺寸缓存仍按原资源 URL 归属。
+布局视频设置 `playsinline`，保留原生播放控件。`videoSource.ts` 沿用 Obsidian 的 `#t=0.001` 首帧定位，已有媒体片段参数不覆盖；只处理呈现 URL，不改笔记嵌入。库内附件的尺寸缓存按稳定 `TFile.path`（`file:<path>`）归属，非库内 URL 剥离 `vml-rev` 与片段后归属规范 URL（`mediaUrl.ts`）。
 
 `widgetWhitespace.ts` 在完整部件上统一保护内框空白及窄布局两侧空白，避免非可编辑部件的原生 DOM 光标被正文编辑器读成第一行。文字栏、媒体项、手柄、链接和明确按钮保留原事件路径。单指轻点在 `touchend` 处理，`touchstart`/`touchmove` 被动监听；超过 6px 的移动、取消或多指不拦截，空白处仍可滚动。各设备真机范围及未复测边界见 [移动适配记录](plans/layout-redesign/mobile-adaptation.md)。
 
-### 4.5 离线功能示例、PDF 导出与边界
+### 4.5 离线功能示例、PDF 导出、PNG 导出与合作接口
 
 - **离线功能示例**：`docs/examples/Guide.zh-CN.md`、`Guide.en.md` 与素材由 esbuild 打包进 `main.js`；点击创建后通过 `writeBack.ts` 的 `writeExampleNote` 写入新序号文件夹，不覆盖已有示例。`settings.guideRevision` 仅在新增重要指引修订时递增。历史样例（`ManualColumns`、`Mermaid`）保留在 `docs/examples/`。
-- **PDF 导出与代码块**：`printView.ts` 在 `.print` 导出根节点中读取笔记、为可绘制布局插入占位并保留全文交叉引用编号，再用 `renderLayout` 填入布局（网页嵌入输出为可点击链接）。代码围栏、阅读视图与 PDF 中的 `pre` 均清除浮动；`keepFloatsWithAnchors` 对浮动占位应用 `break-inside: avoid`，避免浮动推到下一页而正文留在原页；打印表格使用 `max-width: 100%` 以适应浮动旁可用宽度。阅读视图中带浮动替身的表格段把横向滚动放在内层容器。
+- **三端统一多图行几何与静态导出核心（`continuous` / `paged`）**：编辑、阅读、导出三端对多图行（`rows[i].items.length > 1`）共用 `rowGeometry.ts` 的纯 CSS 静态比例盒（`.vml-row--proportioned` + `.vml-media-frame`，归一化 `--vml-grow`、等比 `--vml-frame-ratio`、可选 `--vml-group-max` 与 `--vml-frame-max-height`）：未手动设高时按容器宽度自动等比铺满，手动设高／列宽时在窄处同比例压低高度去纵白、在宽处收紧行组最大宽度去横缝；实时预览的行高、列宽与外框底边／底角手柄均从实际绘制尺寸起拖（无保存行高的 `.vml-row--proportioned` 同样使用 `resizeProportionedPair`，列已窄于最小列宽时以下限不高于起始宽防跳变；高于 `900px` 的自动行可从实际绘制高预览调节，松手超出 `80～900px` 时恢复自动行高不写入）。`sourcePlan.ts`（`planStaticExport`）始终先扫描并解析完整源码，全笔记默认剥离合法前导 YAML frontmatter，并保护非 frontmatter 起始的 `---` 分隔线不被误判为 frontmatter；选区导出保留完整包含的 V2/V3 块（按源码定位区分重复图片序列的不同列宽），半块选区绝不向外扩张，仅移除相交的已解析起止布局注释并保留换行，同时对齐选区内顶层 Callout 索引、保留前导语法上下文（`leadingContext`）与全笔记交叉引用编号（`refSource ?? source`）；当选区自代码围栏内部起选时通过 `resumeCodeFence` 重开安全围栏并将 `leadingContext` 置为 `"text"`，既不拷贝未选代码或宿主列表前缀，也不让后续正文被困在未闭合代码块内。`staticExport.ts`（`renderStaticExport`）在调用方容器内仅追加并持有单个 `.vml-static-content` 根节点（`continuous` 模式加 `.vml-static-continuous`，无 `82vh` 限高、无 `break-*` 与分页降级；`paged` 模式加 `.vml-static-paged .vml-print-content`，所有打印限高与分页规则均收束在 `.vml-static-paged` 下），以单个可取消的统一截止时间（默认 `15000ms`，经 `renderBeforeDeadline` 自 `MarkdownRenderer.render` 起算）覆盖 Markdown 渲染、异步任务、图片加载与 `decode()`、视频、网页 iframe（启用 `renderWebEmbeds: true` 时将懒加载切换为 `eager` 并限时等待加载与稳定）及目标窗口字体，随后应用尺寸、Callout 调宽及浮动旁列表绕排（清理句柄在 `dispose()` 时幂等回收）。静态导出中布局 `<video>` 关闭原生控件（`video.controls = !options.staticExport`）以免将播放条或居中黑色加载转圈烘进 PDF／PNG；启用 `waitForVideoFrames: true` 时在创建期设 `preload = "auto"` 并等待 `readyState >= 2 && !video.seeking`（忽略无源 `<video>`、终态错误与 Chromium 插入瞬间同步报告的 `networkState === 3`）。PDF 与无网页渲染请求时网页嵌入输出离线安全的 `.vml-web-card` 可点击链接卡片。
+- **PDF 打印适配（`printView.ts` + `printPagination.ts`）**：`printView.ts` 作为薄适配层处理 `.print` 宿主，入口通过 `isInsideStaticExport` 防止合作导出器挂载在 `.print` 内时重入；仅含 Callout 图片宽度的笔记直接走原地调宽而不重建正文；含布局块时保留宿主非正文标题（`:scope > h1:not([data-heading])`）、可见 `.metadata-container` 与外部导出器注入的 `span.blockid[id]` 锚点（大小写保留、跨块重叠归入槽位、块外仅替换正文行尾 `^id` 语法），通过内部入口允许未挂载或零宽 `.print` 宿主并委托 `staticExport.ts` 的 `paged` 模式渲染。`printPagination.ts` 在媒体与字体就绪后分别独立判定当前宽与 `600px` 窄参考宽，按 `classifyPrintBlockAcrossWidths` 取更安全降级（超高或大段代码浮动撤除浮动与 `skip` 回归通栏流并重算邻块 `skip`；超长左右图文栏重置外框宽、将整块图注紧跟 `.vml-layout__media` 并保留原媒体栏宽顺流堆叠；多行媒体块行间分页；短构图保整），对存活浮动旁列表经 `wrapPrintLists` 逐项绕排，最后为前导标题与相邻浮动绑定 `break-after: avoid-page`。
+- **合作导出接口（`plugin.api.exportV1`）**：插件在 `onload()` 时通过 `createExportApi(this.app)` 在实例上暴露 `api: AdjustableMediaApi`（`exportV1.version === 1`），供第三方导出器传入精确源码快照、可选选区 `range` / `refSource`、已挂载定宽容器、可选 `renderWebEmbeds` 与 `mode` 获取 `{ ready, dispose }` 句柄；`onunload()` 时清除 `plugin.api`、统一释放所有存活句柄，且后续对已缓存 `exportV1.render` 的调用立即返回 `AbortError` 拒绝句柄。
+- **内置桌面「导出为 PNG」命令（`export-as-png`）与选区导出**：仅在 `Platform.isDesktopApp` 下注册、不设默认快捷键；命令与编辑器选区菜单「将选区导出为 PNG…」打开统一导出预览弹窗的 **PNG** 标签页（支持 320～1600px 排版宽度与 `640` / `800` / `1080` 快捷预设、0/16/32/48px 留白及「选择保存位置…」系统另存为对话框或「库内附件目录」保存目标）。执行导出时在首个 `await` 之前同步冻结源码快照、选区（阅读视图固定导出整篇、忽略隐藏编辑器选区）、`cssclasses` 与 RTL 方向；通过 `hasExportableContent` 预检空内容，并加并发导出锁与插件卸载中断信号。`capturePng.ts` 挂载固定定位覆盖层（`.vml-png-host` 等样式均在根目录 `styles.css`，动态值仅通过 `setCssProps` 写入），以 `exportV1.render(..., mode: "continuous", waitForVideoFrames: true, renderWebEmbeds: true)` 渲染，再由 `electronCapture.ts` 延迟解析 `win.require?.("@electron/remote")`（主包零静态 Electron／Node 导入，保障移动端加载安全）执行视口截图与系统保存对话框／外部多片防冲突写入；`pngTiles.ts` 使用单调原生像素映射 `P(y) = Math.round(y * scale)`、底端回退滚停对齐与半开切片实现 1×／1.25×／高 DPI 零接缝拼接，每片均校验裁剪区外 `.vml-png-sentinel` 实色哨兵（校验失败时重试，弹出窗无法匹配时自动回退主窗口，并包含网页嵌入逐片 OOPIF 预热），并在超出 `16384px` 单边或 `16,000,000` 像素预算时自动按整数行切分为多份 PNG。保存到库内时经 `writeBack.ts` 的 `allocateExportPaths`（特性检测 1.5.7+ `getAvailablePathForAttachment`，1.5.0–1.5.6 回退同目录防冲突命名，自动检测 `vault.adapter.exists` 避免大小写冲突）与 `writeExportBinary`（按需创建缺失的嵌套附件子目录后调用 `vault.createBinary`）写入，绝不改写笔记 Markdown。
+- **统一只读导出预览弹窗（`preview-print-layout`、`paperPresets.ts`、`pngSettings.ts`、`printPreviewModal.ts`）**：桌面与移动端共用（零 Node／Electron 导入、无默认快捷键），在笔记 `file-menu` 注册单条「导出预览…」入口（始终预览整篇笔记；桌面端同时启用 PDF 与 PNG 双标签页，移动端仅显示 PDF 页），插件卸载时通过 `plugin.register(...)` 自动关闭已打开弹窗。打开前同步冻结活动 `MarkdownView` 的源码快照（实时预览／源码模式读 `editor.getValue()`，阅读视图读 `getViewData()`）、`cssclasses`、RTL 方向与标题，零笔记改写。**PDF 标签页**通过 `paperPresets.ts` 提供与 Obsidian 原生 PDF 导出一致的几何换算：6 种纸张（`A3`/`A4`/`A5`/`Legal`/`Letter`/`Tabloid`）、纵／横向、3 种页边距（`default` `10.16 mm`、`small` `0 mm`、`none` `0 mm`）与缩放比例（`10..100%`，默认 `100%`，按 `(paperMm - 2 * marginMm) * (96 / 25.4) / (downscalePercent / 100)` 换算版心 CSS 像素），以及外层 `.vml-print-preview__zoom-wrap` 拟合缩放（`computeFitScale`）和近似分页高度参考线偏移（`computePageGuideOffsets`），浅色纸面样式并支持一键调用 `workspace:export-pdf`（附参数匹配提示）。`finalizePrintPagination` 返回结构化 `PrintPaginationReport`（区分真正降级的 `unfloat-flow`／`stack-columns` 与同样带 `.vml-print-flow` 的普通 `flow-text` 块），通过 `staticExport.ts` 内部入口 `renderPrintPreviewStaticExport` 传回弹窗而不触动公开 `ExportApiV1` 契约；每次切换预设均立即 `dispose()` 旧句柄并从头以 `mode: "paged"` 重渲（配合单调代次守卫与 `.vml-print-preview--measuring` 避免缩放扭曲 `getBoundingClientRect`），顶部栏外置降级汇总与一键定位高亮按钮。`styles.css` 在 `.vml-print-preview__sheet` 下镜像 `@media print` 视觉规则（打印字体栈、去布局边框内边距、`.vml-print-flow` 清除浮动），并以 `calc(var(--vml-preview-page-height, 1000px) * 0.82)` 取代 `82vh`。**PNG 标签页**（桌面端）复用 `renderStaticExport(..., mode: "continuous", renderWebEmbeds: true)` 实时展示排版宽度（受当前窗口宽度约束）、留白与 `planPngParts` 预估像素及分片参考线，并直接发起导出。
+- **附件原位编辑实时刷新（`mediaUrl.ts`、`mediaRefresh.ts`）**：`layoutView.ts` 与实时 Callout 图片按稳定库路径 `TFile.path`（而非可变 `?mtime` URL）登记已挂载的实时 `<img>`／`<video>`，由所属 `Component` 卸载时自动注销并在刷新时回收已脱离 DOM 的条目；`staticExport: true` 快照绝不登记，保持 PDF／PNG／纸面预览的快照隔离。`main.ts` 经 `registerMediaRefresh` 注册单一插件级 `vault.on("modify")` 监听（仅处理图片／视频后缀，跳过 `.md`、`.excalidraw`、`.pdf`、`.canvas`），按路径防抖合并（约 100ms）后失效 `mediaSizes`、记录单调会话版本并刷新所有窗格与弹出窗口中的实时元素，同时同步处理 `rename`／`delete` 与卸载清理。刷新 URL 通过 `withMediaRevision` 在保留既有查询参数及 `<video>` 尾随片段（如 `#t=0.001`、`#t=10,20`）的前提下替换 `vml-rev=<mtime>-<seq>`（视频刷新后调用 `video.load()`），即使宽高不变也能强制重载新像素。实时布局移除 `load`／`loadedmetadata` 的 `{ once: true }` 改为组件管理监听，每次原位重载（包括外部编辑器或第三方插件直接改写 `src`）都会更新 `mediaSizes`、`--vml-natural-width`、`width`/`height` 属性、重算多图行几何并派发 `vml-layout-rendered` 唤醒视图测量；全程不改写笔记。
 - **折叠与链接补全边界**：标题折叠时阅读视图跳过 `shown === false` 的浮动锚点并清理替身，展开后恢复；链接目标已有 `|别名` 或 `|尺寸` 后缀时，文字栏不弹出补全列表。
 
 ## 5. 测试

@@ -1,6 +1,6 @@
 # 文档索引
 
-更新于 2026-11-18。当前公开版本为 **1.1.0**。
+更新于 2026-12-04。当前公开版本为 **1.2.0**。
 
 ## 用户与功能说明
 
@@ -32,6 +32,8 @@
 | 文档 | 内容 |
 | --- | --- |
 | [待办与路线图](plans/layout-redesign/09-progress-and-next-steps.md) | 尚未完成的规划包、动画、移动端复测与遗留问题 |
+| [导出排版调研与实施记录](research/EXPORT_LAYOUT_RESEARCH.md) | 三端统一多图几何、PDF 分页重构、静态导出核心与统一导出预览研究与验证 |
+| [导出 Phase 4：Pandoc Filter](plans/export-phase4-pandoc-filter.md) | Typst / LaTeX Pandoc Lua Filter 方案约束与开工门槛 |
 | [布局改进计划](plans/layout-redesign/README.md) | 完整浮动规划（R1）与并列组（R2）设计文档索引 |
 | [拖动动画与预览](plans/layout-redesign/35-block-drag-animation-preview.md) | 待实现的整块拖动动画与放置预览规格 |
 | [移动适配记录](plans/layout-redesign/mobile-adaptation.md) | Android / iPhone / iPad 历史真机基线与未复测边界 |

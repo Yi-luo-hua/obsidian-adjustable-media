@@ -13,12 +13,20 @@ class Dom {
   props: Record<string, string> = {};
   attributes: Record<string, string> = {};
   native = { fontSize: "16px", font: "16px sans-serif", paddingInlineStart: "0px", marginInlineStart: "0px", listStyleType: "disc", getPropertyValue: () => "" };
+  win?: { getComputedStyle: (el: Dom) => Dom["native"] };
   value = "";
   constructor(tag: string, ...children: Dom[]) { this.tagName = tag; children.forEach(child => this.appendChild(child)); }
   get children(): Dom[] { return this.childNodes.filter(node => node.nodeType === 1); }
   get textContent(): string { return this.value + this.childNodes.map(child => child.textContent).join(""); }
   instanceOf(type: unknown): boolean { return this.nodeType === 1 && type === Dom; }
   matches(selector: string): boolean { return selector.split(",").some(tag => tag.trim().toUpperCase() === this.tagName); }
+  closest(selector: string): Dom | null {
+    if (this.matches(selector)) return this;
+    for (let current = this.parentElement; current; current = current.parentElement) {
+      if (current.matches(selector)) return current;
+    }
+    return null;
+  }
   querySelectorAll(selector = "ul,ol"): Dom[] { return this.children.filter(child => child.matches(selector === ":scope > p" ? "p" : "ul,ol")); }
   get data(): string { return this.value; }
   set data(value: string) { this.value = value; }
@@ -61,7 +69,10 @@ const measurementDocument = { body: new Dom("BODY"), createRange() {
   let node: Dom;
   return { selectNodeContents(el: Dom) { node = el; }, getBoundingClientRect: () => ({ width: measuredWidth(node), right: measuredWidth(node) }) };
 } };
-const load = () => mockedModule<{ wrapReadingLists: (section: unknown, collapse?: undefined, source?: unknown) => () => void }>(new URL("../src/view/readingLists.ts", import.meta.url), { "../markdown/listPrefix.ts": { listPrefix }, "./readingParagraphs.ts": { alignListWhitespace } }, {
+const load = () => mockedModule<{
+  wrapReadingLists: (section: unknown, collapse?: undefined, source?: unknown) => () => void;
+  wrapPrintLists: (roots: readonly unknown[]) => () => void;
+}>(new URL("../src/view/readingLists.ts", import.meta.url), { "../markdown/listPrefix.ts": { listPrefix }, "./readingParagraphs.ts": { alignListWhitespace } }, {
   HTMLElement: Dom, getComputedStyle: (el: Dom) => el.native,
 });
 
@@ -133,4 +144,120 @@ test("reprocessing a retained list does not double-wrap it or let an old lifecyc
   assert.equal(item.children[0], row);
   stopNew();
   assert.equal(item.childNodes[0].nodeType, 3);
+});
+
+test("wrapPrintLists scales ordered list inset floor for multi-digit ordinals and marks quoted lists", async () => {
+  const { wrapPrintLists } = await load();
+  const single = Array.from({ length: 3 }, (_, i) => new Dom("LI", text(`Item ${i + 1}`)));
+  const olSingle = new Dom("OL", ...single);
+  const twoDigit = Array.from({ length: 12 }, (_, i) => new Dom("LI", text(`Item ${i + 1}`)));
+  const olTwoDigit = new Dom("OL", ...twoDigit);
+  const threeDigit = [new Dom("LI", text("Hundred"))];
+  const olThreeDigit = new Dom("OL", ...threeDigit);
+  olThreeDigit.attributes.start = "100";
+  const quoted = new Dom("BLOCKQUOTE", olThreeDigit);
+  new Dom("DIV", olSingle, olTwoDigit, quoted);
+
+  wrapPrintLists([olSingle, olTwoDigit, olThreeDigit]);
+
+  assert.equal(single[0].children[0].props["--vml-list-inset"], "1.5em");
+  assert.equal(single[0].children[0].hasClass("vml-rv-list-numbered"), true);
+  assert.equal(single[0].children[0].hasClass("vml-rv-list-numbered--quoted"), false);
+  assert.equal(single[0].children[0].props["--vml-list-number-end"], "-0.45em");
+  assert.equal(single[0].children[0].props["--vml-list-number-suffix"], JSON.stringify("."));
+
+  assert.equal(twoDigit[0].children[0].props["--vml-list-inset"], "2.1em");
+  assert.equal(twoDigit[11].children[0].props["--vml-list-ordinal"], "12");
+
+  assert.equal(threeDigit[0].children[0].props["--vml-list-inset"], "2.7em");
+  assert.equal(threeDigit[0].children[0].props["--vml-list-ordinal"], "100");
+  assert.equal(threeDigit[0].children[0].hasClass("vml-rv-list-numbered--quoted"), true);
+});
+
+test("wrapPrintLists draws nested bullet symbols, preserves task items, and accounts for li paddingInlineStart", async () => {
+  const { wrapPrintLists } = await load();
+  const deep = new Dom("LI", text("Level 2"));
+  const mid = new Dom("LI", text("Level 1"), new Dom("UL", deep));
+  const top = new Dom("LI", text("Level 0"), new Dom("UL", mid));
+  top.native.paddingInlineStart = "32px"; // 2em at 16px fontSize
+  const checkbox = new Dom("INPUT");
+  const task = new Dom("LI", checkbox, text("Check me"));
+  task.addClass("task-list-item");
+  const root = new Dom("UL", top, task);
+  new Dom("DIV", root);
+
+  const stop = wrapPrintLists([root]);
+
+  const topRow = top.children[0];
+  const midRow = mid.children[0];
+  const deepRow = deep.children[0];
+  const taskRow = task.children[0];
+
+  assert.equal(topRow.hasClass("vml-rv-list-bulleted"), true);
+  assert.equal(topRow.props["--vml-list-bullet"], JSON.stringify("\u2022"));
+  assert.equal(topRow.props["--vml-list-inset"], "2em");
+
+  assert.equal(midRow.hasClass("vml-rv-list-bulleted"), true);
+  assert.equal(midRow.props["--vml-list-bullet"], JSON.stringify("\u25E6"));
+  assert.equal(midRow.props["--vml-list-inset"], "3.5em");
+
+  assert.equal(deepRow.hasClass("vml-rv-list-bulleted"), true);
+  assert.equal(deepRow.props["--vml-list-bullet"], JSON.stringify("\u25AA"));
+  assert.equal(deepRow.props["--vml-list-inset"], "5em");
+
+  assert.equal(taskRow.hasClass("vml-rv-list-bulleted"), false);
+  assert.equal(taskRow.hasClass("vml-rv-list-numbered"), false);
+  assert.equal(taskRow.childNodes[0], checkbox);
+
+  stop();
+  assert.equal(root.hasClass("vml-rv-list"), false);
+  assert.equal(task.childNodes[0], checkbox);
+});
+
+test("readingLists uses element's own window getComputedStyle across pop-out and print windows", async () => {
+  const { wrapPrintLists, wrapReadingLists } = await load();
+  let printWinCalls = 0;
+  const printWin = {
+    getComputedStyle(el: Dom) {
+      printWinCalls++;
+      return {
+        ...el.native,
+        fontSize: "20px",
+        paddingInlineStart: el.tagName === "UL" ? "40px" : "20px",
+      };
+    },
+  };
+  const printItem = new Dom("LI", text("Print window item"));
+  printItem.win = printWin;
+  const printList = new Dom("UL", printItem);
+  printList.win = printWin;
+  new Dom("DIV", printList);
+
+  wrapPrintLists([printList]);
+  assert.ok(printWinCalls >= 2);
+  // 40px / 20px (ul) + 20px / 20px (li paddingInlineStart) = 3em.
+  assert.equal(printItem.children[0].props["--vml-list-inset"], "3em");
+
+  // Reading View path also reads from el.win and ignores li paddingInlineStart (zero regression).
+  let rvWinCalls = 0;
+  const rvWin = {
+    getComputedStyle(el: Dom) {
+      rvWinCalls++;
+      return {
+        ...el.native,
+        fontSize: "20px",
+        paddingInlineStart: el.tagName === "UL" ? "40px" : "20px",
+        marginInlineStart: el.tagName === "LI" ? "10px" : "0px",
+      };
+    },
+  };
+  const rvItem = new Dom("LI", text("Reading item"));
+  rvItem.win = rvWin;
+  const rvList = new Dom("UL", rvItem);
+  rvList.win = rvWin;
+  const section = new Dom("DIV", rvList);
+  wrapReadingLists(section);
+  assert.ok(rvWinCalls >= 2);
+  // 40px / 20px (ul) + 10px / 20px (li marginInlineStart) = 2.5em (li padding ignored in Reading View).
+  assert.equal(rvItem.children[0].props["--vml-list-inset"], "2.5em");
 });

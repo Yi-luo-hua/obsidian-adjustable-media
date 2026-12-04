@@ -57,6 +57,16 @@ export function commandHotkeys(app: App, id: string, fallback: readonly Hotkey[]
   }
 }
 
+/** Whether Obsidian currently has a registered command `id` (e.g. `workspace:export-pdf` on desktop). */
+export function hasCommand(app: App, id: string): boolean {
+  try {
+    const commands = (app as unknown as { commands?: { commands?: Record<string, unknown> } }).commands;
+    return Boolean(commands?.commands && id in commands.commands);
+  } catch {
+    return false;
+  }
+}
+
 /** Runs Obsidian's command `id`, as its hotkey would; false when it cannot be run. */
 export function executeCommand(app: App, id: string): boolean {
   try {

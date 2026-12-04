@@ -752,13 +752,13 @@ function setUpText(host: TextEditHost): void {
       // Keep the current column focused until click opens the next one. Letting the browser focus
       // the outer editor here imports its DOM selection and reveals the target's source first.
       if (isEditable(block) && event.button === 0 && !event.shiftKey
-        && !eventElement(event)?.closest("a, button, input, textarea, select, .vml-text-editor")
+        && !eventElement(event)?.closest("a, button, input, textarea, select, .vml-text-editor, .vml-handle")
         && host.el.doc.activeElement?.closest(".vml-text-editor")) {
         event.preventDefault();
       }
     });
     textEl.addEventListener("click", (event) => {
-      if (eventElement(event)?.closest("a, button, input, textarea, select, .vml-text-editor")) {
+      if (eventElement(event)?.closest("a, button, input, textarea, select, .vml-text-editor, .vml-handle")) {
         return;
       }
       if (!(host.el.doc.getSelection()?.isCollapsed ?? true)) {

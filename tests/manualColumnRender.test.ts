@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as format from "../src/format/v2.ts";
 import * as model from "../src/layout/model.ts";
+import * as rowGeometry from "../src/layout/rowGeometry.ts";
 import * as projection from "../src/layout/viewProjection.ts";
 import * as columns from "../src/markdown/textColumns.ts";
 import { mockedModule } from "./support/mockedModule.ts";
@@ -31,8 +32,8 @@ test("all views render exact manual segments separately and wait for every colum
   const finish: Array<() => void> = [];
   const module = await mockedModule<{ renderLayout(el: unknown, options: unknown): Element; layoutRenderState(el: Element): string }>(new URL("../src/view/layoutView.ts", import.meta.url), {
     obsidian: { MarkdownRenderer: { render: (_app: unknown, text: string, element: Element) => { rendered.push({ text, element }); return new Promise<void>(resolve => finish.push(resolve)); } } },
-    "../format/v2.ts": format, "../layout/model.ts": model, "../layout/viewProjection.ts": projection, "../markdown/textColumns.ts": columns, "./excalidraw.ts": {}, "./pdfRegion.ts": {}, "./webEmbed.ts": {},
-    "./crossrefView.ts": { numbered: (text: string) => text, markCaptions() {} }, "./media.ts": {}, "./mediaControls.ts": {}, "./videoSource.ts": {}, "./messages.ts": { t: (key: string) => key },
+    "../format/v2.ts": format, "../layout/mediaUrl.ts": { canonicalMediaKey: (url: string) => url }, "../layout/model.ts": model, "../layout/rowGeometry.ts": rowGeometry, "../layout/viewProjection.ts": projection, "../markdown/textColumns.ts": columns, "./excalidraw.ts": {}, "./pdfRegion.ts": {}, "./webEmbed.ts": {},
+    "./crossrefView.ts": { numbered: (text: string) => text, markCaptions() {} }, "./media.ts": {}, "./mediaControls.ts": {}, "./mediaRefresh.ts": { liveMediaUrl: (url: string) => url, trackLiveMedia: () => () => {} }, "./videoSource.ts": {}, "./messages.ts": { t: (key: string) => key },
   });
   const lines = ['<!-- vml {"v":2,"type":"text","cols":4,"gap":1} -->', 'First', '', '+++', '', 'Second ![[a.png|120]]', '<!-- /vml -->'];
   const original = lines.join("\n");
@@ -55,8 +56,8 @@ test("all views render exact manual segments separately and wait for every colum
 
 test("shared sizing separates the outer frame from the media share and restores both on cancel", async () => {
   const module = await mockedModule<{ applySizing(el: unknown, layout: model.LayoutModel): void }>(new URL("../src/view/layoutView.ts", import.meta.url), {
-    obsidian: {}, "../format/v2.ts": format, "../layout/model.ts": model, "../layout/viewProjection.ts": projection,
-    "../markdown/textColumns.ts": columns, "./crossrefView.ts": {}, "./media.ts": {}, "./mediaControls.ts": {}, "./videoSource.ts": {}, "./messages.ts": {}, "./excalidraw.ts": {}, "./pdfRegion.ts": {}, "./webEmbed.ts": {},
+    obsidian: {}, "../format/v2.ts": format, "../layout/mediaUrl.ts": { canonicalMediaKey: (url: string) => url }, "../layout/model.ts": model, "../layout/rowGeometry.ts": rowGeometry, "../layout/viewProjection.ts": projection,
+    "../markdown/textColumns.ts": columns, "./crossrefView.ts": {}, "./media.ts": {}, "./mediaControls.ts": {}, "./mediaRefresh.ts": { liveMediaUrl: (url: string) => url, trackLiveMedia: () => () => {} }, "./videoSource.ts": {}, "./messages.ts": {}, "./excalidraw.ts": {}, "./pdfRegion.ts": {}, "./webEmbed.ts": {},
   });
   const layout = model.modelFromBlock(format.findV2Blocks(['<!-- vml {"width":0.5,"align":"right"} -->', '![[a.png]]', 'Text', '<!-- /vml -->'])[0]);
   const root = new Element();

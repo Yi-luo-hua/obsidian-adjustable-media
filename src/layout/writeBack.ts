@@ -1,4 +1,4 @@
-import { MarkdownView, Platform, editorInfoField, editorLivePreviewField, type App, type Editor, type TFile } from "obsidian";
+import { MarkdownView, Platform, editorInfoField, editorLivePreviewField, normalizePath, type App, type Editor, type TFile } from "obsidian";
 import { EditorView } from "@codemirror/view";
 
 import { canvasEditor } from "../view/canvas.ts";
@@ -34,6 +34,163 @@ export async function writeExampleNote(
     for (const asset of assets) await app.vault.createBinary(`${folder}/assets/${asset.name}`, asset.data.buffer);
   }
   return app.vault.create(`${folder}/${name}.md`, text);
+}
+
+interface AttachmentPathResolver {
+  getAvailablePathForAttachment?(filename: string, sourcePath?: string): Promise<string>;
+}
+
+interface VaultAdapterExists {
+  exists?(normalizedPath: string, sensitive?: boolean): Promise<boolean>;
+}
+
+const MAX_EXPORT_PATH_ATTEMPTS = 10_000;
+
+function safeNormalizePath(path: string): string {
+  const cleaned = path.replace(/\\/g, "/").replace(/\/+/g, "/").replace(/^\/+|\/+$/g, "");
+  return typeof normalizePath === "function" ? normalizePath(cleaned) : cleaned;
+}
+
+function parentDir(vaultPath: string): string {
+  const slash = vaultPath.lastIndexOf("/");
+  return slash > 0 ? vaultPath.slice(0, slash) : "";
+}
+
+function joinVaultPath(folder: string, filename: string): string {
+  return safeNormalizePath(folder ? `${folder}/${filename}` : filename);
+}
+
+function sanitizeExportBaseName(baseName: string): string {
+  const cleaned = baseName
+    .replace(/[/\\:*?"<>|]/g, "_")
+    .replace(/^\.+/, "")
+    .trim();
+  return cleaned || "export";
+}
+
+function formatPartIndex(index: number, total: number): string {
+  return String(index).padStart(Math.max(3, String(total).length), "0");
+}
+
+async function vaultPathExists(app: App, vaultPath: string): Promise<boolean> {
+  if (app.vault.getAbstractFileByPath(vaultPath)) {
+    return true;
+  }
+  const adapter = app.vault.adapter as VaultAdapterExists | undefined;
+  if (typeof adapter?.exists === "function") {
+    try {
+      return await adapter.exists(vaultPath);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+async function ensureVaultFolder(app: App, folder: string): Promise<void> {
+  const segments = folder.split("/").filter(Boolean);
+  let current = "";
+  for (const segment of segments) {
+    current = current ? `${current}/${segment}` : segment;
+    if (!(await vaultPathExists(app, current))) {
+      try {
+        await app.vault.createFolder(current);
+      } catch (error) {
+        if (!(await vaultPathExists(app, current))) {
+          throw error;
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Allocate one or more non-colliding vault paths for binary export assets (never modifies notes).
+ * Uses `app.fileManager.getAvailablePathForAttachment` on Obsidian 1.5.7+ and falls back to the
+ * source note's parent folder on Obsidian 1.5.0–1.5.6. Multi-part exports share a single base stem
+ * (`Note-001.png`, `Note-002.png`, ...).
+ */
+export async function allocateExportPaths(
+  app: App,
+  sourcePath: string,
+  baseName: string,
+  partCount: number,
+  ext = "png",
+): Promise<string[]> {
+  if (!Number.isFinite(partCount) || partCount <= 0) {
+    return [];
+  }
+  const count = Math.floor(partCount);
+  const safeBase = sanitizeExportBaseName(baseName);
+  const safeExt = ext.replace(/^\.+/, "").trim() || "png";
+  const fileManager = app.fileManager as AttachmentPathResolver | undefined;
+  const resolveAttachment = typeof fileManager?.getAvailablePathForAttachment === "function"
+    ? fileManager.getAvailablePathForAttachment.bind(fileManager)
+    : null;
+
+  if (count === 1) {
+    if (resolveAttachment) {
+      const resolved = await resolveAttachment(`${safeBase}.${safeExt}`, sourcePath);
+      return [safeNormalizePath(resolved)];
+    }
+    const folder = parentDir(safeNormalizePath(sourcePath));
+    for (let attempt = 1; attempt <= MAX_EXPORT_PATH_ATTEMPTS; attempt += 1) {
+      const stem = attempt === 1 ? safeBase : `${safeBase} ${attempt}`;
+      const candidate = joinVaultPath(folder, `${stem}.${safeExt}`);
+      if (!(await vaultPathExists(app, candidate))) {
+        return [candidate];
+      }
+    }
+    throw new Error(`Could not allocate a unique export path for "${safeBase}.${safeExt}".`);
+  }
+
+  const firstSuffix = formatPartIndex(1, count);
+  let folder = parentDir(safeNormalizePath(sourcePath));
+  let firstBaseFree = true;
+  if (resolveAttachment) {
+    const probe = safeNormalizePath(await resolveAttachment(`${safeBase}-${firstSuffix}.${safeExt}`, sourcePath));
+    folder = parentDir(probe);
+    const expectedBaseFirst = joinVaultPath(folder, `${safeBase}-${firstSuffix}.${safeExt}`);
+    firstBaseFree = probe === expectedBaseFirst;
+  }
+
+  for (let attempt = 1; attempt <= MAX_EXPORT_PATH_ATTEMPTS; attempt += 1) {
+    if (attempt === 1 && !firstBaseFree) {
+      continue;
+    }
+    const stem = attempt === 1 ? safeBase : `${safeBase} ${attempt}`;
+    const candidates: string[] = [];
+    let collision = false;
+    for (let i = 1; i <= count; i += 1) {
+      const candidate = joinVaultPath(folder, `${stem}-${formatPartIndex(i, count)}.${safeExt}`);
+      if (await vaultPathExists(app, candidate)) {
+        collision = true;
+        break;
+      }
+      candidates.push(candidate);
+    }
+    if (!collision) {
+      return candidates;
+    }
+  }
+  throw new Error(`Could not allocate ${count} unique export paths for "${safeBase}".`);
+}
+
+/** Write a binary export file (e.g. PNG) via `Vault.createBinary`, creating missing parent folders. */
+export async function writeExportBinary(
+  app: App,
+  vaultPath: string,
+  data: Uint8Array<ArrayBuffer>,
+): Promise<TFile> {
+  const path = safeNormalizePath(vaultPath);
+  const folder = parentDir(path);
+  if (folder) {
+    await ensureVaultFolder(app, folder);
+  }
+  const buffer = data.byteOffset === 0 && data.byteLength === data.buffer.byteLength
+    ? data.buffer
+    : data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+  return app.vault.createBinary(path, buffer);
 }
 
 /**

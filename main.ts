@@ -1,6 +1,7 @@
 import { normalizePath, Plugin } from "obsidian";
 
 import { registerCommands } from "./src/commands/register.ts";
+import type { AdjustableMediaApi } from "./src/export/contract.ts";
 import { autoConvert } from "./src/input/autoConvert.ts";
 import { crossrefExtension, registerCrossrefs, setRefLanguage } from "./src/view/crossrefView.ts";
 import { DEFAULT_SETTINGS, VmlSettingTab, readSettings, type VmlSettings } from "./src/settings.ts";
@@ -9,11 +10,14 @@ import { registerTableMenu } from "./src/view/tableMenu.ts";
 import { registerLayoutTouch } from "./src/view/layoutTouch.ts";
 import { registerCornerInputGuard } from "./src/view/cornerInput.ts";
 import { calloutImageExtension, registerCalloutImages } from "./src/view/calloutImages.ts";
+import { invalidateMediaSize } from "./src/view/layoutView.ts";
 import { livePreviewExtension, refreshLayoutHighlights } from "./src/view/livePreview.ts";
+import { registerMediaRefresh } from "./src/view/mediaRefresh.ts";
 import { plainMediaDrag } from "./src/view/plainDrag.ts";
 import { plainWebEmbeds } from "./src/view/plainWebEmbeds.ts";
 import { registerReadingView } from "./src/view/readingView.ts";
 import { registerModeScroll } from "./src/view/modeScroll.ts";
+import { createExportApi } from "./src/view/staticExport.ts";
 import { GuideModal } from "./src/guide/guideModal.ts";
 import { GUIDE_REVISION, shouldShowGuide } from "./src/guide/state.ts";
 import { ReleaseNotesModal } from "./src/guide/releaseModal.ts";
@@ -23,6 +27,7 @@ import bundledStyles from "./styles.css";
 
 export default class AdjustableMediaPlugin extends Plugin {
   settings: VmlSettings = { ...DEFAULT_SETTINGS };
+  api: AdjustableMediaApi | undefined;
   private refreshReadingHighlights = (): void => {};
 
   override async onload(): Promise<void> {
@@ -43,6 +48,7 @@ export default class AdjustableMediaPlugin extends Plugin {
     registerModeScroll(this);
     registerCrossrefs(this);
     registerCalloutImages(this);
+    registerMediaRefresh(this, { onInvalidate: invalidateMediaSize });
     this.registerEditorExtension([
       livePreviewExtension(this.app, () => this.settings.keepLayoutHighlight),
       crossrefExtension(),
@@ -55,7 +61,13 @@ export default class AdjustableMediaPlugin extends Plugin {
     registerTableMenu(this);
     registerLayoutTouch(this);
     registerCornerInputGuard(this);
-    registerCommands(this);
+    const exportApi = createExportApi(this.app);
+    this.api = exportApi.api;
+    this.register(() => {
+      this.api = undefined;
+      exportApi.dispose();
+    });
+    registerCommands(this, exportApi.api.exportV1);
     let guide: GuideModal | null = null;
     let releaseNotes: ReleaseNotesModal | null = null;
     let unloaded = false;

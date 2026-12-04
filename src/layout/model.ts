@@ -583,10 +583,18 @@ export function textLayoutOf(model: LayoutModel): TextLayout {
 /**
  * Scales every row's height by `factor`. With `singleWidths`, rows of a single item grow too, by
  * scaling their width; their height follows it. A row without a stored width uses the share it
- * currently takes up, given by `singleWidths` for that row. When the container itself scales,
- * pass 1 for `singleWidthFactor`: keep that share instead of scaling single items twice.
+ * currently takes up, given by `singleWidths` for that row. Multi-item rows scale from their
+ * currently rendered media height when `renderedRowHeights` supplies it, else from their stored
+ * height or the default row height. When the container itself scales, pass 1 for
+ * `singleWidthFactor`: keep that share instead of scaling single items twice.
  */
-export function scaleRows(model: LayoutModel, factor: number, singleWidths?: ReadonlyArray<number | null>, singleWidthFactor = factor): LayoutModel {
+export function scaleRows(
+  model: LayoutModel,
+  factor: number,
+  singleWidths?: ReadonlyArray<number | null>,
+  singleWidthFactor = factor,
+  renderedRowHeights?: ReadonlyArray<number | null>,
+): LayoutModel {
   if (!Number.isFinite(factor) || factor <= 0) {
     return model;
   }
@@ -595,7 +603,9 @@ export function scaleRows(model: LayoutModel, factor: number, singleWidths?: Rea
     rows: model.rows.map((row, index) => {
       const items = row.items.map(item => item.embed.kind === "web" ? { ...item, height: clampHeight(webHeight(row, item) * factor) } : item);
       if (row.items.length !== 1) {
-        return { ...row, items, height: clampHeight((row.height ?? DEFAULT_ROW_HEIGHT) * factor) };
+        const rendered = renderedRowHeights?.[index];
+        const base = rendered != null && Number.isFinite(rendered) && rendered > 0 ? rendered : (row.height ?? DEFAULT_ROW_HEIGHT);
+        return { ...row, items, height: clampHeight(base * factor) };
       }
       const current = row.width ?? singleWidths?.[index] ?? null;
       return { ...row, items, ...(singleWidths && current !== null ? { width: clampSingleWidth(round(current * singleWidthFactor)) } : {}) };

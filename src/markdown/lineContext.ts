@@ -219,6 +219,46 @@ function isClosingFence(line: string, opening: FenceLine): boolean {
     && fence.indent <= Math.max(3, opening.indent);
 }
 
+/** Reopens a clipped fence without copying any unselected code or enclosing list item text. */
+export function resumeCodeFence(
+  openingLine: string,
+  selectedLines: readonly { line: string; from: number; to: number }[],
+): { opener: string; lines: string[] } | null {
+  const fence = readFenceLine(openingLine);
+  if (!fence) return null;
+
+  let length = fence.length;
+  let closed = false;
+  const lines: string[] = [];
+  for (const { line, from, to } of selectedLines) {
+    if (isClosingFence(line, fence)) {
+      closed = true;
+      break;
+    }
+    let quoteEnd = 0;
+    for (let depth = 0; depth < fence.quoteDepth; depth++) {
+      const marker = /^[ \t]*>/.exec(line.slice(quoteEnd));
+      if (!marker) break;
+      quoteEnd += marker[0].length;
+    }
+    let offset = quoteEnd;
+    while (offset < line.length && (line[offset] === " " || line[offset] === "\t")
+      && measureIndent(line.slice(quoteEnd, offset + 1)) <= fence.indent) {
+      offset++;
+    }
+    const body = line.slice(Math.max(from, offset), to);
+    // Dedenting an excerpt can expose an otherwise literal fence. Keep it inside our wrapper.
+    const literal = readFenceLine(body);
+    if (literal?.marker === fence.marker && literal.info.trim() === "") {
+      length = Math.max(length, literal.length + 1);
+    }
+    lines.push(body);
+  }
+  const marker = fence.marker.repeat(length);
+  if (closed) lines.push(marker);
+  return { opener: marker + fence.info, lines };
+}
+
 function hasFrontmatter(lines: readonly string[]): boolean {
   if (stripCarriageReturn(lines[0] ?? "").trimEnd() !== "---") {
     return false;

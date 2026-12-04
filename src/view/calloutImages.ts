@@ -3,13 +3,16 @@ import type { Extension } from "@codemirror/state";
 import { EditorView, ViewPlugin } from "@codemirror/view";
 
 import { calloutImages, planCalloutImageWidth, type CalloutImage, type CalloutImages } from "../layout/calloutImages.ts";
+import { mediaUrlsMatch } from "../layout/mediaUrl.ts";
 import { writeBlockEdits } from "../layout/writeBack.ts";
 import { resolveMedia } from "./media.ts";
+import { trackLiveMedia } from "./mediaRefresh.ts";
 import { reportWriteError, t } from "./messages.ts";
 import { trackPointer } from "./pointer.ts";
 import { eventElement } from "./windows.ts";
 
-interface Binding { image: CalloutImage; source: CalloutImages; img: HTMLImageElement }
+interface Binding { image: CalloutImage; source: CalloutImages; img: HTMLImageElement; filePath: string | null }
+interface TrackedCalloutImage { path: string; untrack: () => void }
 
 function roots(el: HTMLElement): HTMLElement[] {
   const candidates = [...(el.matches(".callout") ? [el] : []), ...Array.from(el.querySelectorAll<HTMLElement>(".callout"))];
@@ -20,9 +23,42 @@ function roots(el: HTMLElement): HTMLElement[] {
 function bindImages(app: App, root: HTMLElement, source: CalloutImages, path: string): Binding[] {
   const images = Array.from(root.querySelectorAll<HTMLImageElement>(".callout-title img, .callout-content img"))
     .filter(img => !img.closest(".markdown-embed, .vml-layout"));
-  if (images.length !== source.images.length || images.some((img, index) =>
-    resolveMedia(app, source.images[index].embed, path)?.url !== img.getAttribute("src"))) return [];
-  return images.map((img, index) => ({ img, image: source.images[index], source }));
+  if (images.length !== source.images.length) return [];
+  const bindings: Binding[] = [];
+  for (let index = 0; index < images.length; index += 1) {
+    const img = images[index];
+    const image = source.images[index];
+    const media = resolveMedia(app, image.embed, path);
+    if (!media || !mediaUrlsMatch(media.url, img.getAttribute("src"), media.file !== null)) {
+      return [];
+    }
+    bindings.push({ img, image, source, filePath: media.file?.path ?? null });
+  }
+  return bindings;
+}
+
+function syncTrackedCalloutImages(
+  tracked: Map<HTMLImageElement, TrackedCalloutImage>,
+  active: Map<HTMLImageElement, string>,
+): void {
+  for (const [img, entry] of [...tracked]) {
+    if (active.get(img) !== entry.path) {
+      entry.untrack();
+      tracked.delete(img);
+    }
+  }
+  for (const [img, path] of active) {
+    if (!tracked.has(img)) {
+      tracked.set(img, { path, untrack: trackLiveMedia(path, img, "image") });
+    }
+  }
+}
+
+function releaseTrackedCalloutImages(tracked: Map<HTMLImageElement, TrackedCalloutImage>): void {
+  for (const entry of tracked.values()) {
+    entry.untrack();
+  }
+  tracked.clear();
 }
 
 function wrapperFor(img: HTMLImageElement): HTMLElement {
@@ -50,6 +86,7 @@ function clear(wrapper: HTMLElement): void {
 export function calloutImageExtension(app: App): Extension {
   return ViewPlugin.define(view => {
     let bindings = new Map<HTMLElement, Binding>();
+    const tracked = new Map<HTMLImageElement, TrackedCalloutImage>();
     let cancel: (() => void) | null = null;
     let ignoreClick = false;
     let frame = 0;
@@ -60,6 +97,7 @@ export function calloutImageExtension(app: App): Extension {
     const refresh = (): void => {
       frame = 0;
       const next = new Map<HTMLElement, Binding>();
+      const activeTracked = new Map<HTMLImageElement, string>();
       const info = view.state.field(editorInfoField, false);
       const callouts = roots(view.contentDOM);
       if (info?.file && !view.state.readOnly && view.state.field(editorLivePreviewField, false) && callouts.length) {
@@ -72,6 +110,7 @@ export function calloutImageExtension(app: App): Extension {
           const source = sources.find(source => source.from === from);
           if (!source) continue;
           for (const binding of bindImages(app, root, source, info.file.path)) {
+            if (binding.filePath) activeTracked.set(binding.img, binding.filePath);
             if (!binding.image.editable && binding.image.width === null) continue;
             const wrapper = wrapperFor(binding.img);
             wrapper.addClass("vml-callout-image");
@@ -86,6 +125,7 @@ export function calloutImageExtension(app: App): Extension {
         }
       }
       for (const wrapper of bindings.keys()) if (!next.has(wrapper)) clear(wrapper);
+      syncTrackedCalloutImages(tracked, activeTracked);
       bindings = next;
       boundState = view.state;
     };
@@ -154,6 +194,7 @@ export function calloutImageExtension(app: App): Extension {
       update(update) { if (update.docChanged) { cancel?.(); schedule(); } else if (update.viewportChanged) schedule(); },
       destroy() {
         observer.disconnect(); cancel?.(); view.dom.win.cancelAnimationFrame(frame);
+        releaseTrackedCalloutImages(tracked);
         for (const wrapper of bindings.keys()) clear(wrapper);
         view.contentDOM.removeEventListener("pointerdown", start, true);
         view.contentDOM.removeEventListener("mousedown", stopHost, true);
@@ -168,11 +209,24 @@ export function calloutImageExtension(app: App): Extension {
 
 /** Apply stored widths to native Callout DOM, including the print renderer's full-note copy. */
 export function applyCalloutImageWidths(app: App, el: HTMLElement, path: string, sources: CalloutImages[]): HTMLElement[] {
+  return applyCalloutWidths(app, el, path, sources);
+}
+
+function applyCalloutWidths(
+  app: App,
+  el: HTMLElement,
+  path: string,
+  sources: CalloutImages[],
+  activeTracked?: Map<HTMLImageElement, string>,
+): HTMLElement[] {
   const callouts = roots(el);
   if (callouts.length !== sources.length) return [];
   const sized: HTMLElement[] = [];
   callouts.forEach((root, index) => {
     for (const binding of bindImages(app, root, sources[index], path)) {
+      if (activeTracked && binding.filePath) {
+        activeTracked.set(binding.img, binding.filePath);
+      }
       if (binding.image.width === null) continue;
       const wrapper = wrapperFor(binding.img);
       wrapper.addClass("vml-callout-image"); size(wrapper, binding.image.width); sized.push(wrapper);
@@ -200,14 +254,21 @@ export function registerCalloutImages(plugin: Plugin): void {
     ctx.addChild(child);
     let frame = 0;
     const sized = new Set<HTMLElement>();
+    const tracked = new Map<HTMLImageElement, TrackedCalloutImage>();
     const paint = (): void => {
       frame = 0;
-      for (const wrapper of applyCalloutImageWidths(plugin.app, el, ctx.sourcePath, sources)) sized.add(wrapper);
+      const activeTracked = new Map<HTMLImageElement, string>();
+      for (const wrapper of applyCalloutWidths(plugin.app, el, ctx.sourcePath, sources, activeTracked)) sized.add(wrapper);
+      syncTrackedCalloutImages(tracked, activeTracked);
     };
     const schedule = (): void => { if (!frame) frame = el.win.requestAnimationFrame(paint); };
     const observer = new (el.win as Window & typeof window).MutationObserver(schedule);
     observer.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ["src"] });
     schedule();
-    child.register(() => { observer.disconnect(); el.win.cancelAnimationFrame(frame); for (const wrapper of sized) clear(wrapper); });
+    child.register(() => {
+      observer.disconnect(); el.win.cancelAnimationFrame(frame);
+      releaseTrackedCalloutImages(tracked);
+      for (const wrapper of sized) clear(wrapper);
+    });
   });
 }

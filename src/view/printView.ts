@@ -1,19 +1,20 @@
-import { MarkdownRenderChild, MarkdownRenderer, TFile, type App, type MarkdownPostProcessorContext } from "obsidian";
+import { MarkdownRenderChild, TFile, type App, type MarkdownPostProcessorContext } from "obsidian";
 
-import { keepWithNext, printPlan, type PrintElementKind } from "../markdown/print.ts";
-import { modelFromBlock } from "../layout/model.ts";
-import { effectiveWrapSkips } from "../layout/floatOrder.ts";
-import { markCaptions, numbered, refContextOf } from "./crossrefView.ts";
-import { renderLayout } from "./layoutView.ts";
-import { blockWarning } from "./messages.ts";
+import type { ExportBlockAnchor, StaticExportHandle } from "../export/contract.ts";
+import { isSafeBlockId } from "../export/sourcePlan.ts";
+import { findV2Blocks, isDrawable } from "../format/v2.ts";
 import { calloutImages } from "../layout/calloutImages.ts";
 import { applyCalloutImageWidths } from "./calloutImages.ts";
+import { isInsideStaticExport, renderPrintStaticExport } from "./staticExport.ts";
 
 const rendering = new WeakSet<HTMLElement>();
 
-/** PDF's postprocessor has no section offsets. Render its whole note once, with layout slots. */
+/** PDF's postprocessor has no section offsets. Delegate whole-note print rendering to static export. */
 export async function renderPrintLayouts(app: App, el: HTMLElement, ctx: MarkdownPostProcessorContext): Promise<void> {
   if (!el.matches(".markdown-preview-view") || !el.closest(".print")) {
+    return;
+  }
+  if (isInsideStaticExport(el) || el.querySelector(":scope > .vml-static-content") !== null) {
     return;
   }
   for (let parent: HTMLElement | null = el; parent; parent = parent.parentElement) {
@@ -22,67 +23,98 @@ export async function renderPrintLayouts(app: App, el: HTMLElement, ctx: Markdow
     }
   }
   rendering.add(el);
-  const file = app.vault.getAbstractFileByPath(ctx.sourcePath);
-  if (!(file instanceof TFile)) {
-    rendering.delete(el);
-    return;
-  }
-  const text = await app.vault.cachedRead(file);
-  const token = crypto.randomUUID();
-  const { markdown, blocks } = printPlan(text, token);
-  const callouts = calloutImages(text.split("\n"));
-  if (blocks.length === 0 && !callouts.some(source => source.images.some(image => image.width !== null))) {
-    rendering.delete(el);
-    return;
-  }
-  const child = new MarkdownRenderChild(el);
-  ctx.addChild(child);
-  // Keep Obsidian's optional filename title and export container settings.
-  const title = el.querySelector(":scope > h1");
-  const content = el.createDiv({ cls: "vml-print-content" });
-  const refs = refContextOf(text);
-  // Export has no section offsets, so crossref's normal postprocessor cannot number the body.
-  // Number before rendering, including TeX labels: leaving them to MathJax causes duplicate labels.
-  await MarkdownRenderer.render(app, numbered(markdown, refs), content, ctx.sourcePath, child);
-  markCaptions(content, markdown);
-  const tasks: Promise<void>[] = [];
-  const skips = effectiveWrapSkips(text.split("\n"), blocks);
-  blocks.forEach((block, index) => {
-    const slot = content.querySelector<HTMLElement>(`[data-vml-print="${token}-${index}"]`);
-    if (slot) {
-      renderLayout(slot, { app, sourcePath: ctx.sourcePath, model: modelFromBlock(block),
-        effectiveSkip: skips[index] ?? null, editable: false,
-        warning: blockWarning(block), component: child, refs, renderTasks: tasks, print: true });
-    }
-  });
-  keepFloatsWithAnchors(content);
-  await Promise.all(tasks);
-  await Promise.all(Array.from(content.querySelectorAll("img"), (img) => new Promise<void>((resolve) => {
-    if (img.complete) {
-      resolve();
+  let lifecycle: MarkdownRenderChild | null = null;
+  let handle: StaticExportHandle | null = null;
+  try {
+    const file = app.vault.getAbstractFileByPath(ctx.sourcePath);
+    if (!(file instanceof TFile)) {
+      rendering.delete(el);
       return;
     }
-    const finish = (): void => { img.win.clearTimeout(timer); img.removeEventListener("load", finish); img.removeEventListener("error", finish); resolve(); };
-    const timer = img.win.setTimeout(finish, 5000);
-    img.addEventListener("load", finish);
-    img.addEventListener("error", finish);
-  })));
-  applyCalloutImageWidths(app, content, ctx.sourcePath, callouts);
-  el.replaceChildren(...(title ? [title] : []), content);
+    const text = await app.vault.cachedRead(file);
+    const lines = text.split("\n");
+    if (!findV2Blocks(lines).some(isDrawable)) {
+      const callouts = calloutImages(lines);
+      if (callouts.some((source) => source.images.some((image) => image.width !== null))) {
+        applyCalloutImageWidths(app, el, ctx.sourcePath, callouts);
+      }
+      rendering.delete(el);
+      return;
+    }
+
+    // Keep Obsidian's optional filename title (never a body heading) and any visible host metadata container.
+    const preserved: HTMLElement[] = [];
+    const title = el.querySelector<HTMLElement>(":scope > h1:not([data-heading])");
+    if (title) preserved.push(title);
+    const metadata = el.querySelector<HTMLElement>(":scope > .metadata-container");
+    if (metadata && el.win.getComputedStyle(metadata).display !== "none") {
+      preserved.push(metadata);
+    }
+    const anchors = collectExistingAnchors(app, file, el);
+
+    lifecycle = new MarkdownRenderChild(el);
+    ctx.addChild(lifecycle);
+    handle = renderPrintStaticExport(app, {
+      source: text,
+      sourcePath: ctx.sourcePath,
+      container: el,
+      mode: "paged",
+      anchors,
+    }, { allowDetachedContainer: true });
+    const activeHandle = handle;
+    if (typeof lifecycle.register === "function") {
+      lifecycle.register(() => {
+        activeHandle.dispose();
+        rendering.delete(el);
+      });
+    }
+
+    await activeHandle.ready;
+
+    const content = Array.from(el.children)
+      .reverse()
+      .find((node): node is HTMLElement => node.hasClass("vml-static-content"));
+    if (content) {
+      el.replaceChildren(...preserved, content);
+    }
+  } catch (error) {
+    handle?.dispose();
+    lifecycle?.unload();
+    rendering.delete(el);
+    throw error;
+  }
 }
 
-/**
- * Chromium moves a float that does not fit on the page to the next one alone, and the text it is
- * anchored to stays behind at full width. Kept whole, its slot moves instead, the text after it
- * follows, and so does a heading or another float right before it.
- */
-function keepFloatsWithAnchors(content: HTMLElement): void {
-  const children = Array.from(content.children);
-  const kinds = children.map((child): PrintElementKind =>
-    child.hasAttribute("data-vml-print") && child.querySelector(":scope > .vml-layout--wrap") ? "float"
-      : /^H[1-6]$/.test(child.tagName) ? "heading" : "other");
-  keepWithNext(kinds).forEach((keep, index) => {
-    children[index]?.toggleClass("vml-print-keep-with-next", keep);
-    children[index]?.toggleClass("vml-print-float", kinds[index] === "float");
-  });
+/** Collect block-id anchors injected by exporters such as Better Export PDF before rebuilding content. */
+function collectExistingAnchors(app: App, file: TFile, el: HTMLElement): ExportBlockAnchor[] {
+  const existingByLower = new Map<string, string>();
+  for (const node of Array.from(el.querySelectorAll<HTMLElement>("span.blockid[id]"))) {
+    const domId = node.id.replace(/^\^/, "");
+    if (!domId || !isSafeBlockId(domId)) {
+      continue;
+    }
+    const lower = domId.toLowerCase();
+    if (!existingByLower.has(lower)) {
+      existingByLower.set(lower, domId);
+    }
+  }
+  if (existingByLower.size === 0) {
+    return [];
+  }
+  const blocks = app.metadataCache.getFileCache(file)?.blocks;
+  if (!blocks) {
+    return [];
+  }
+  const result: ExportBlockAnchor[] = [];
+  for (const block of Object.values(blocks)) {
+    const domId = existingByLower.get(block.id.toLowerCase());
+    if (domId) {
+      result.push({
+        id: domId,
+        startLine: block.position.start.line,
+        endLine: block.position.end.line,
+      });
+    }
+  }
+  return result;
 }

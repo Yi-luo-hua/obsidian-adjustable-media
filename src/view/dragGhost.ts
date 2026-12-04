@@ -7,14 +7,14 @@ export interface DragGhost {
   remove(): void;
 }
 
-/** A small copy of the dragged media that follows the pointer while an item is moved. */
-export function createDragGhost(doc: Document, media: Element | null): DragGhost {
+/** A small copy of the dragged media (or icon for text columns) that follows the pointer. */
+export function createDragGhost(doc: Document, media: Element | null, fallbackIcon = "image"): DragGhost {
   const el = doc.body.createDiv({ cls: "vml-drag-ghost is-hidden" });
   const src = media?.instanceOf(HTMLImageElement) ? media.currentSrc || media.src : "";
   if (src) {
     el.createEl("img", { attr: { alt: "", src } });
   } else {
-    setIcon(el, media?.matches(".mermaid, .vml-item__diagram") ? "workflow" : media?.instanceOf(HTMLVideoElement) ? "film" : "image");
+    setIcon(el, media?.matches(".mermaid, .vml-item__diagram") ? "workflow" : media?.instanceOf(HTMLVideoElement) ? "film" : fallbackIcon);
   }
 
   return {

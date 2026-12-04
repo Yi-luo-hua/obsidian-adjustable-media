@@ -2,10 +2,13 @@ import { MarkdownRenderer, type App, type Component } from "obsidian";
 
 import { DEFAULT_COLUMN_GAP, DEFAULT_ROW_HEIGHT, pdfRegion, pdfRegionSize, type CaptionSettings, type TextSide } from "../format/v2.ts";
 import { effectiveFrameWidth, effectiveWidth, frameOffset, hasTextColumns, isTextOnly, rowOffset, webHeight, type LayoutItem, type LayoutModel, type LayoutRow } from "../layout/model.ts";
+import { multiRowGeometry, normalizeFlexGrows } from "../layout/rowGeometry.ts";
 import { markCaptions, numbered, type RefContext } from "./crossrefView.ts";
+import { canonicalMediaKey } from "../layout/mediaUrl.ts";
 import { setBounded } from "../layout/viewProjection.ts";
 import { resolveMedia } from "./media.ts";
 import { isolateMediaControls } from "./mediaControls.ts";
+import { liveMediaUrl, trackLiveMedia } from "./mediaRefresh.ts";
 import { videoPreviewUrl } from "./videoSource.ts";
 import { t } from "./messages.ts";
 import { splitTextColumns } from "../markdown/textColumns.ts";
@@ -29,7 +32,14 @@ export interface LayoutViewOptions {
   refs?: RefContext;
   /** Export waits for the Markdown inside the layout before printing. */
   renderTasks?: Promise<void>[];
-  print?: boolean;
+  /** Static export renders web embeds as offline link cards unless `renderWebEmbeds` is enabled. */
+  staticExport?: boolean;
+  /** When true together with `staticExport`, render live web iframes / native web embeds (used by PNG export & preview). */
+  renderWebEmbeds?: boolean;
+  /** When true, video elements request `preload="auto"` at creation time so first frames decode promptly. */
+  waitForVideoFrames?: boolean;
+  /** Optional abort signal to cancel pending async diagram/Markdown render waits cleanly. */
+  signal?: AbortSignal;
   /** Live Preview draws visible crops and uses the source rectangle for offscreen measurements. */
   pdfRegions?: "visible" | "measure";
 }
@@ -49,6 +59,10 @@ const mediaSizes = new Map<string, MediaSize>();
 const MAX_MEDIA_SIZES = 500;
 const diagramSizes = new Map<string, MediaSize>();
 const diagramMeasurements = new WeakMap<HTMLElement, MediaSize>();
+/** Maps each media element to its canonical cache key (avoiding `#t=0.001` video fragment mismatches). */
+const mediaKeys = new WeakMap<HTMLElement, string>();
+/** Latest model row rendered or previewed on each `.vml-row` element, for async media updates. */
+const rowModels = new WeakMap<HTMLElement, LayoutRow>();
 const pendingLayouts = new WeakSet<HTMLElement>();
 const failedLayouts = new WeakSet<HTMLElement>();
 
@@ -58,6 +72,11 @@ export function layoutRenderState(root: HTMLElement): "pending" | "failed" | "re
 }
 
 export function layoutIsRendered(root: HTMLElement): boolean { return layoutRenderState(root) === "rendered"; }
+
+/** Drops cached dimensions for a vault attachment so subsequent renders measure fresh pixels. */
+export function invalidateMediaSize(filePath: string): void {
+  mediaSizes.delete(canonicalMediaKey("", filePath));
+}
 
 /**
  * Draws a layout model. Shared by reading view and live preview; it never writes to the note.
@@ -167,15 +186,24 @@ function renderText(root: HTMLElement, side: TextSide, markdown: string, options
 
 /** Draws Markdown with its numbers into `el`, captions and figures marked; without a component, nothing. */
 function renderMarkdown(el: HTMLElement, markdown: string, options: LayoutViewOptions, rendered?: () => void | Promise<void>): boolean {
-  const { component } = options;
-  if (!component) {
+  const { component, signal } = options;
+  if (!component || signal?.aborted) {
     return false;
   }
   let active = true;
-  component.register(() => { active = false; });
+  const stop = (): void => { active = false; };
+  component.register(stop);
+  signal?.addEventListener("abort", stop, { once: true });
   const render = /\.excalidraw(?:\.md)?(?:[#|\] )>]|$)/i.test(markdown) ? renderExcalidrawMarkdown : MarkdownRenderer.render.bind(MarkdownRenderer);
   const task = render(options.app, numbered(markdown, options.refs), el, options.sourcePath, component)
-    .then(() => { if (!active) return; markCaptions(el, markdown); return rendered?.(); });
+    .then(() => {
+      if (!active || signal?.aborted) return;
+      markCaptions(el, markdown);
+      return rendered?.();
+    })
+    .finally(() => {
+      signal?.removeEventListener("abort", stop);
+    });
   options.renderTasks?.push(task);
   return true;
 }
@@ -198,6 +226,7 @@ export function applySizing(root: HTMLElement, model: LayoutModel): void {
     if (!row) {
       continue;
     }
+    rowModels.set(rowEl, row);
     rowEl.setCssProps({ "--vml-row-height": `${row.height ?? DEFAULT_ROW_HEIGHT}px` });
     for (const itemEl of Array.from(rowEl.querySelectorAll<HTMLElement>(".vml-item--web"))) {
       const item = row.items[Number(itemEl.dataset.index)];
@@ -207,14 +236,8 @@ export function applySizing(root: HTMLElement, model: LayoutModel): void {
     const item = row.items[0];
     const itemEl = rowEl.querySelector<HTMLElement>(".vml-item");
     if (row.items.length > 1) {
-      for (const el of Array.from(rowEl.querySelectorAll<HTMLElement>(".vml-item"))) {
-        const item = row.items[Number(el.dataset.index)];
-        if (!item) continue;
-        const media = el.querySelector<HTMLElement>(".vml-item__media");
-        const known = media ? diagramMeasurements.get(media) ?? mediaSizes.get(media.getAttribute("src") ?? "") : undefined;
-        el.toggleClass("vml-item--weighted", item.weight !== null);
-        el.setCssProps({ "--vml-grow": item.weight !== null ? String(item.weight) : known ? String(known.width / known.height) : "" });
-      }
+      applyMultiRowSizing(rowEl, row);
+      continue;
     }
     if (row.items.length !== 1 || !item || !itemEl) {
       continue;
@@ -224,6 +247,85 @@ export function applySizing(root: HTMLElement, model: LayoutModel): void {
     itemEl.toggleClass("vml-item--sized", width !== null);
     itemEl.setCssProps({ "--vml-item-width": width ?? "" });
   }
+}
+
+/** Applies unified proportional frame sizing when every item in a multi-item row has a known ratio. */
+function applyMultiRowSizing(rowEl: HTMLElement, row: LayoutRow): void {
+  const itemEls = Array.from(rowEl.querySelectorAll<HTMLElement>(".vml-item"));
+  if (itemEls.length !== row.items.length) {
+    return;
+  }
+  const ratios = itemEls.map((el, index) => readItemRatio(el, row.items[index]));
+  const allKnown = ratios.every((ratio): ratio is number => ratio !== null);
+  const geometry = allKnown ? multiRowGeometry(ratios, row.items.map((item) => item.weight), row.height) : null;
+  if (geometry) {
+    rowEl.toggleClass("vml-row--proportioned", true);
+    rowEl.setCssProps({
+      "--vml-group-max": geometry.groupMaxWidth !== null ? `${geometry.groupMaxWidth}px` : "",
+      "--vml-frame-max-height": geometry.frameMaxHeight !== null ? `${geometry.frameMaxHeight}px` : "",
+    });
+    itemEls.forEach((el, index) => {
+      const item = row.items[index];
+      el.toggleClass("vml-item--weighted", item.weight !== null);
+      el.setCssProps({ "--vml-grow": String(geometry.grows[index]) });
+      el.querySelector<HTMLElement>(".vml-media-frame")?.setCssProps({
+        "--vml-frame-ratio": String(geometry.frameRatios[index]),
+      });
+    });
+    return;
+  }
+
+  rowEl.toggleClass("vml-row--proportioned", false);
+  rowEl.setCssProps({ "--vml-group-max": "", "--vml-frame-max-height": "" });
+  const rawGrows = itemEls.map((_el, index) => {
+    const item = row.items[index];
+    return item.weight !== null ? item.weight : (ratios[index] ?? 1);
+  });
+  const grows = normalizeFlexGrows(rawGrows);
+  itemEls.forEach((el, index) => {
+    const item = row.items[index];
+    el.toggleClass("vml-item--weighted", item.weight !== null);
+    el.setCssProps({ "--vml-grow": String(grows[index]) });
+    el.querySelector<HTMLElement>(".vml-media-frame")?.setCssProps({ "--vml-frame-ratio": "" });
+  });
+}
+
+function syncMultiRow(itemEl: HTMLElement): void {
+  const rowEl = typeof itemEl.closest === "function" ? itemEl.closest<HTMLElement>(".vml-row") : null;
+  const row = rowEl ? rowModels.get(rowEl) : undefined;
+  if (rowEl && row && row.items.length > 1) {
+    applyMultiRowSizing(rowEl, row);
+  }
+}
+
+function readItemRatio(itemEl: HTMLElement, item: LayoutItem): number | null {
+  if (item.embed.kind === "web") {
+    return null;
+  }
+  const media = itemEl.querySelector<HTMLElement>(".vml-item__media");
+  if (!media) {
+    return null;
+  }
+  const measured = diagramMeasurements.get(media);
+  if (measured && measured.width > 0 && measured.height > 0) {
+    return measured.width / measured.height;
+  }
+  const key = mediaKeys.get(media) ?? canonicalMediaKey(media.getAttribute("src") ?? "");
+  if (media.tagName === "IMG") {
+    const img = media as HTMLImageElement;
+    if (img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      if (key) setBounded(mediaSizes, key, { width: img.naturalWidth, height: img.naturalHeight }, MAX_MEDIA_SIZES);
+      return img.naturalWidth / img.naturalHeight;
+    }
+  } else if (media.tagName === "VIDEO") {
+    const video = media as HTMLVideoElement;
+    if (video.readyState > 0 && video.videoWidth > 0 && video.videoHeight > 0) {
+      if (key) setBounded(mediaSizes, key, { width: video.videoWidth, height: video.videoHeight }, MAX_MEDIA_SIZES);
+      return video.videoWidth / video.videoHeight;
+    }
+  }
+  const known = key ? mediaSizes.get(key) : undefined;
+  return known && known.width > 0 && known.height > 0 ? known.width / known.height : null;
 }
 
 function renderRow(root: HTMLElement, row: LayoutRow, rowIndex: number, options: LayoutViewOptions): void {
@@ -247,6 +349,7 @@ function renderRow(root: HTMLElement, row: LayoutRow, rowIndex: number, options:
 function renderItem(rowEl: HTMLElement, row: LayoutRow, item: LayoutItem, index: number, options: LayoutViewOptions): void {
   const itemEl = rowEl.createDiv({ cls: "vml-item", attr: { "data-index": String(index) } });
   const single = row.items.length === 1;
+  const mediaHost = single ? itemEl : itemEl.createDiv({ cls: "vml-media-frame" });
   const shareByRatio = !single && item.weight === null;
 
   if (!single && item.weight !== null) {
@@ -257,9 +360,23 @@ function renderItem(rowEl: HTMLElement, row: LayoutRow, item: LayoutItem, index:
   const media = item.embed.kind === "mermaid" ? null : resolveMedia(options.app, item.embed, options.sourcePath);
   if (item.embed.kind === "web") {
     itemEl.addClass("vml-item--web");
-    const web = itemEl.createDiv({ cls: "vml-item__media vml-item__web markdown-rendered" });
-    if (options.print) renderWebLink(web, item.embed);
-    else {
+    const web = mediaHost.createDiv({ cls: "vml-item__media vml-item__web markdown-rendered" });
+    if (options.staticExport && !options.renderWebEmbeds) {
+      web.addClass("vml-item__web--card");
+      renderWebLink(web, item.embed, { card: true });
+    } else if (options.staticExport && options.renderWebEmbeds) {
+      if (item.embed.syntax === "iframe") {
+        renderWebFrame(web, item.embed, { eager: true, interactive: false });
+      } else {
+        renderMarkdown(web, item.embed.raw, options, () => {
+          for (const frame of Array.from(web.querySelectorAll<HTMLIFrameElement>("iframe"))) {
+            if (frame.getAttribute("loading") === "lazy") {
+              frame.setAttribute("loading", "eager");
+            }
+          }
+        });
+      }
+    } else {
       if (item.embed.syntax === "iframe") renderWebFrame(web, item.embed);
       else renderMarkdown(web, item.embed.raw, options);
       const toolbar = itemEl.createDiv({ cls: "vml-web-toolbar" });
@@ -267,12 +384,13 @@ function renderItem(rowEl: HTMLElement, row: LayoutRow, item: LayoutItem, index:
     }
   } else if (item.embed.kind === "excalidraw") {
     itemEl.addClass("vml-item--excalidraw");
-    const drawing = itemEl.createDiv({ cls: "vml-item__media vml-item__excalidraw" });
+    const drawing = mediaHost.createDiv({ cls: "vml-item__media vml-item__excalidraw" });
     const sizeKey = `excalidraw:${options.sourcePath}\n${item.embed.raw}`;
     const applySize = (size: MediaSize): void => {
       diagramMeasurements.set(drawing, size);
       drawing.setCssProps({ "--vml-diagram-ratio": String(size.width / size.height) });
       useSize(itemEl, drawing, size, !single && !itemEl.hasClass("vml-item--weighted"));
+      if (!single) syncMultiRow(itemEl);
     };
     const known = diagramSizes.get(sizeKey);
     if (known) applySize(known);
@@ -285,13 +403,14 @@ function renderItem(rowEl: HTMLElement, row: LayoutRow, item: LayoutItem, index:
     }
   } else if (item.embed.kind === "mermaid") {
     itemEl.addClass("vml-item--mermaid");
-    const diagram = itemEl.createDiv({ cls: "vml-item__media vml-item__diagram vml-item__diagram--pending markdown-rendered" });
+    const diagram = mediaHost.createDiv({ cls: "vml-item__media vml-item__diagram vml-item__diagram--pending markdown-rendered" });
     const sizeKey = `${options.sourcePath}\n${item.embed.raw}`;
     const size = diagramSizes.get(sizeKey);
     const applySize = (size: MediaSize): void => {
       diagramMeasurements.set(diagram, size);
       diagram.setCssProps({ "--vml-diagram-ratio": String(size.width / size.height) });
       useSize(itemEl, diagram, size, !single && !itemEl.hasClass("vml-item--weighted"));
+      if (!single) syncMultiRow(itemEl);
     };
     if (size) applySize(size);
     // Obsidian's diagram processor requires lowercase; normalize only the rendering copy.
@@ -299,16 +418,17 @@ function renderItem(rowEl: HTMLElement, row: LayoutRow, item: LayoutItem, index:
     renderMarkdown(diagram, markdown, options, () => waitForDiagram(diagram, options.component!, (size) => {
       setBounded(diagramSizes, sizeKey, size, MAX_MEDIA_SIZES);
       applySize(size);
-    }));
+    }, options.signal));
   } else if (!media) {
-    itemEl.createDiv({ cls: "vml-item__missing", text: t("missingMedia", { target: item.embed.target }) });
+    mediaHost.createDiv({ cls: "vml-item__missing", text: t("missingMedia", { target: item.embed.target }) });
   } else if (item.embed.kind === "pdf") {
     itemEl.addClass("vml-item--pdf");
-    const region = itemEl.createDiv({ cls: "vml-item__media vml-item__pdf markdown-rendered" });
+    const region = mediaHost.createDiv({ cls: "vml-item__media vml-item__pdf markdown-rendered" });
     const applySize = (size: MediaSize): void => {
       diagramMeasurements.set(region, size);
       region.setCssProps({ "--vml-diagram-ratio": String(size.width / size.height) });
       useSize(itemEl, region, size, !single && !itemEl.hasClass("vml-item--weighted"));
+      if (!single) syncMultiRow(itemEl);
     };
     // The rectangle gives the size up front, so the layout keeps its shape while PDF++ draws.
     const rect = pdfRegion(item.embed.fragment ?? "");
@@ -324,25 +444,58 @@ function renderItem(rowEl: HTMLElement, row: LayoutRow, item: LayoutItem, index:
       options.renderTasks?.push(task);
     }
   } else {
-    const known = mediaSizes.get(media.url);
+    const filePath = media.file?.path ?? null;
+    const sizeKey = canonicalMediaKey(media.url, filePath);
+    const displayUrl = liveMediaUrl(media.url, filePath);
+    const known = mediaSizes.get(sizeKey);
     const size: Record<string, string> = known ? { width: String(known.width), height: String(known.height) } : {};
     let el: HTMLImageElement | HTMLVideoElement;
     if (item.embed.kind === "image") {
-      const img = itemEl.createEl("img", {
+      const img = mediaHost.createEl("img", {
         cls: "vml-item__media",
-        attr: { alt: item.embed.alt || item.embed.target, draggable: "false", src: media.url, ...size },
+        attr: { alt: item.embed.alt || item.embed.target, draggable: "false", src: displayUrl, ...size },
       });
-      img.addEventListener("load", () => remember(itemEl, media.url, img.naturalWidth, img.naturalHeight, !single), { once: true });
+      mediaKeys.set(img, sizeKey);
+      const onLoad = (): void => {
+        remember(itemEl, img, sizeKey, img.naturalWidth, img.naturalHeight, !single, !options.staticExport);
+      };
+      if (options.staticExport) {
+        img.addEventListener("load", onLoad, { once: true });
+        options.component?.register(() => img.removeEventListener("load", onLoad));
+      } else {
+        img.addEventListener("load", onLoad);
+        options.component?.register(() => img.removeEventListener("load", onLoad));
+        if (filePath) {
+          const untrack = trackLiveMedia(filePath, img, "image");
+          options.component?.register(untrack);
+        }
+      }
       el = img;
     } else {
       itemEl.addClass("vml-item--video");
-      const video = itemEl.createEl("video", {
-        cls: "vml-item__media", attr: { playsinline: "", src: videoPreviewUrl(media.url), ...size },
+      const video = mediaHost.createEl("video", {
+        cls: "vml-item__media", attr: { playsinline: "", src: videoPreviewUrl(displayUrl), ...size },
       });
-      video.controls = true;
-      isolateMediaControls(video);
-      video.preload = "metadata";
-      video.addEventListener("loadedmetadata", () => remember(itemEl, media.url, video.videoWidth, video.videoHeight, !single), { once: true });
+      mediaKeys.set(video, sizeKey);
+      video.controls = !options.staticExport;
+      if (!options.staticExport) {
+        isolateMediaControls(video);
+      }
+      video.preload = options.waitForVideoFrames ? "auto" : "metadata";
+      const onMetadata = (): void => {
+        remember(itemEl, video, sizeKey, video.videoWidth, video.videoHeight, !single, !options.staticExport);
+      };
+      if (options.staticExport) {
+        video.addEventListener("loadedmetadata", onMetadata, { once: true });
+        options.component?.register(() => video.removeEventListener("loadedmetadata", onMetadata));
+      } else {
+        video.addEventListener("loadedmetadata", onMetadata);
+        options.component?.register(() => video.removeEventListener("loadedmetadata", onMetadata));
+        if (filePath) {
+          const untrack = trackLiveMedia(filePath, video, "video");
+          options.component?.register(untrack);
+        }
+      }
       el = video;
     }
     if (known) {
@@ -366,36 +519,94 @@ function renderCaption(parent: HTMLElement, cls: string, { text, align, scale }:
 }
 
 /** Hidden widgets defer native Mermaid processing until insertion, beyond MarkdownRenderer.render. */
-function waitForDiagram(diagram: HTMLElement, component: Component, sized: (size: MediaSize) => void): Promise<void> {
+function waitForDiagram(
+  diagram: HTMLElement,
+  component: Component,
+  sized: (size: MediaSize) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.resolve();
+  }
+  const isReady = (): boolean => {
+    const box = diagram.querySelector<SVGSVGElement>(".mermaid > svg")?.viewBox.baseVal;
+    const failed = diagram.querySelector("code.language-mermaid")?.textContent?.startsWith("Error parsing Mermaid diagram!");
+    if (box && box.width > 0 && box.height > 0) {
+      sized({ width: box.width, height: box.height });
+      diagram.removeClass("vml-item__diagram--pending");
+      return true;
+    }
+    if (failed) {
+      diagram.removeClass("vml-item__diagram--pending");
+      return true;
+    }
+    return false;
+  };
+  if (isReady()) {
+    return Promise.resolve();
+  }
   return new Promise((resolve) => {
-    const observer = new (diagram.win as Window & typeof window).MutationObserver(check);
+    const win = diagram.win as (Window & typeof window) | undefined;
+    const ObserverCtor = win?.MutationObserver;
+    if (!ObserverCtor) {
+      resolve();
+      return;
+    }
     let finished = false;
+    let observer: MutationObserver | null = null;
     function finish(): void {
       if (finished) return;
       finished = true;
-      observer.disconnect();
+      observer?.disconnect();
+      observer = null;
+      signal?.removeEventListener("abort", finish);
       resolve();
     }
     function check(): void {
-      const box = diagram.querySelector<SVGSVGElement>(".mermaid > svg")?.viewBox.baseVal;
-      const failed = diagram.querySelector("code.language-mermaid")?.textContent?.startsWith("Error parsing Mermaid diagram!");
-      if (box && box.width > 0 && box.height > 0) sized({ width: box.width, height: box.height });
-      else if (!failed) return;
-      diagram.removeClass("vml-item__diagram--pending");
-      finish();
+      if (finished) return;
+      if (signal?.aborted || isReady()) {
+        finish();
+      }
     }
+    observer = new ObserverCtor(check);
     observer.observe(diagram, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "viewBox"] });
     component.register(finish);
+    signal?.addEventListener("abort", finish, { once: true });
     check();
   });
 }
 
-function remember(itemEl: HTMLElement, url: string, width: number, height: number, multi: boolean): void {
+function remember(
+  itemEl: HTMLElement,
+  media: HTMLElement,
+  key: string,
+  width: number,
+  height: number,
+  multi: boolean,
+  notify: boolean,
+): void {
   if (width > 0 && height > 0) {
-    setBounded(mediaSizes, url, { width, height }, MAX_MEDIA_SIZES);
-    if (multi && !itemEl.hasClass("vml-item--weighted")) {
-      itemEl.setCssProps({ "--vml-grow": String(width / height) });
+    setBounded(mediaSizes, key, { width, height }, MAX_MEDIA_SIZES);
+    media.setCssProps({ "--vml-natural-width": `${width}px` });
+    if (typeof media.setAttribute === "function") {
+      media.setAttribute("width", String(width));
+      media.setAttribute("height", String(height));
     }
+    if (multi) {
+      syncMultiRow(itemEl);
+    }
+    if (notify) {
+      notifyLayoutRendered(itemEl);
+    }
+  }
+}
+
+function notifyLayoutRendered(el: HTMLElement): void {
+  const root = typeof el.closest === "function" ? el.closest<HTMLElement>(".vml-layout") : null;
+  const target = root ?? el;
+  const EventCtor = (target.win as (Window & typeof window) | undefined)?.Event;
+  if (EventCtor && typeof target.dispatchEvent === "function") {
+    target.dispatchEvent(new EventCtor("vml-layout-rendered", { bubbles: true }));
   }
 }
 
