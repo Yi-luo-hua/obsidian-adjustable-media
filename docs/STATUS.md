@@ -1,6 +1,6 @@
 # 项目状态
 
-更新于 2026-12-04。当前公开最新版本为 **1.2.0**。[PR #60](https://github.com/Yi-luo-hua/obsidian-adjustable-media/pull/60) 已合入 `main`，正在准备 2.0.0。尚未完成与待推进事项统一维护在 [待办与路线图](plans/layout-redesign/09-progress-and-next-steps.md)。
+更新于 2026-12-04。当前公开最新版本为 **2.0.0**。尚未完成与待推进事项统一维护在 [待办与路线图](plans/layout-redesign/09-progress-and-next-steps.md)。
 
 ## 版本与交付状态
 
@@ -8,7 +8,8 @@
 
 | 版本 | 日期 | 主要内容 | 核验记录 |
 | --- | --- | --- | --- |
-| **1.2.0** | 2026-11-27 | PDF++ 矩形选区布局与拖入、实时预览渲染优化、连续浮动滚动和跨布局拖选修复 | [1.2.0 核验](releases/1.2.0-readiness.md) |
+| **2.0.0** | 2026-12-04 | 多图比例布局、PDF／PNG 导出预览和 `exportV1`，附件实时刷新、复制、图文互换与合并拆分 | [2.0.0 核验](releases/2.0.0-readiness.md) |
+| 1.2.0 | 2026-11-27 | PDF++ 矩形选区布局与拖入、实时预览渲染优化、连续浮动滚动和跨布局拖选修复 | [1.2.0 核验](releases/1.2.0-readiness.md) |
 | 1.1.0 | 2026-11-18 | 外链图片包装与拖入布局、升级后自动恢复缺失样式 | [1.1.0 核验](releases/1.1.0-readiness.md) |
 | 1.0.0 | 2026-11-16 | 窄块横向自由摆放、自定义边框颜色、阅读视图浮动后空行保留与首帧切阅读稳定性、Maple 水平线与 Cursor-Smith 空行光标修复 | [1.0.0 核验](releases/1.0.0-readiness.md) |
 | 0.9.8 | 2026-11-15 | 整组图注、阅读模式布局边框开关 | [0.9.8 核验](releases/0.9.8-readiness.md) |
@@ -37,6 +38,5 @@
 
 ## 遗留分支与规划队列
 
-- 多图比例布局、PDF／PNG 导出预览与 `exportV1` 接口、附件实时刷新、复制图片与嵌入、图文互换及合并／拆出已通过 [PR #60](https://github.com/Yi-luo-hua/obsidian-adjustable-media/pull/60) 合入 `main`，计划随 2.0.0 发布。
 - 未启动的新规划项（图片统一画幅与非破坏性裁剪／显示旋转、导出 Phase 4 Typst / LaTeX Pandoc Filter、导出生态跨平台／第三方主题补测）以及遗留原型（完整浮动规划器 W02/W03 `codex/w02-candidate-measurement`、拖动动画预览 `35`、并列组 W06/R2）均统一登记在 [待办与路线图](plans/layout-redesign/09-progress-and-next-steps.md) 与 [工作树与分支](WORKTREES.md)。
 - 历史逐次验证、早期探针与清理快照统一留在 [历史归档索引](archive/README.md)。
