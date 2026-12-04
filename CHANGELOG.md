@@ -2,12 +2,17 @@
 
 ## Unreleased
 
-- Unify multi-item row geometry across Live Preview, Reading View, and exports using proportional media frames (`rowGeometry.ts`), filling available width cleanly when row height is unset and aligning row-height, column-divider, and frame-resize handles to painted dimensions (including unheighted proportioned rows, narrow pre-existing columns, and rows taller than 900px).
-- Overhaul PDF export and pagination: add a Callout-only fast path, preserve host headings, `.metadata-container`, and Better Export PDF `span.blockid` anchors, classify layouts across current and 600px narrow reference widths (`unfloat-flow` with skip recalculation, `stack-columns` keeping media width and captions, `break-rows`, `keep-together`), and wrap lists item-by-item beside floats in print output.
-- Add the shared static export core (`plugin.api.exportV1`), unified **Export preview…** modal (with **PDF** paper/margin/scale parity, downgrade jump pills, and one-click native PDF handoff, plus desktop **PNG** live preview, Save-As dialog or vault saving, multi-part splitting, fractional-DPI scroll clamping fixes, live web embeds, clean video first frames, and clipped code-fence selection reopening).
-- Live-refresh layout media, Callout images, and the image viewer when vault image or video attachments are modified in place across split panes and pop-out windows.
-- Add **Copy image** and **Copy embed** to layout item menus, `Ctrl/Cmd+C` on focused items, and copy button / `Ctrl/Cmd+C` in the image viewer (handling EXIF orientation, `app://` local files, and remote images without CORS blocking).
-- Add **Swap media and text** (menu and drag-to-swap, with RTL support), direct merging between text boxes and media blocks (via drag-and-drop or **Merge with the next layout**), and **Detach text to block** (via menu or dragging the text column grip to any paragraph gap), plus whole-block drag feedback polish.
+## 2.0.0 - 2026-12-04
+
+- **Consistent multi-item rows.** Images and other media use the same proportions in Live Preview, Reading View, and exports. Rows without a saved height fill the available width. Resize handles start from the displayed dimensions.
+- **Export preview and PDF pagination.** Open **Export preview…** from the note menu to inspect paper size, margins, scale, and page guides before opening Obsidian’s PDF export dialog. The preview flags floats and media/text columns that need to reflow. PDF export also improves list wrapping beside floats and preserves Better Export PDF block anchors.
+- **PNG export on desktop.** Preview and save a full note or a selection with **Export as PNG** or **Export selection as PNG…**. Save to a file or to your vault’s attachment folder. Long notes split into multiple images automatically. PNG can include live web embeds and video frames. PDF uses clickable cards for web embeds in layouts.
+- **Static export API.** Integrations can use `plugin.api.exportV1` to render a note snapshot into a container in continuous or paged mode.
+- **Copy and refresh media.** Copy an image or its Markdown embed from a layout item. `Ctrl/Cmd+C` copies the embed when a layout item is focused and copies the image in the image viewer. In-place vault attachment edits refresh displayed media, Callout images, and the open image viewer.
+- **Swap, merge, and detach text.** Swap media with its text column, combine a standalone text box and a media layout, or drag a text column out to create a standalone text box. These actions support one-step undo.
+- **Updated bilingual guides.** The feature examples now cover the new workflows, and the Agent guides document the Markdown layout syntax with examples. ([#58](https://github.com/Yi-luo-hua/obsidian-adjustable-media/pull/58), [#60](https://github.com/Yi-luo-hua/obsidian-adjustable-media/pull/60))
+
+Existing layouts require no migration. Multi-item rows without a saved height may appear at a different height. The minimum Obsidian version remains 1.5.0.
 
 ## 1.2.0 - 2026-11-27
 
