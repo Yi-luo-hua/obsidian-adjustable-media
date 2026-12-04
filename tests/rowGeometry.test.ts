@@ -126,6 +126,12 @@ test("partial and invalid weights, zero/negative gap, and degenerate flex grows 
   assert.deepEqual(normalizeFlexGrows([0, Number.NaN, -3, Number.POSITIVE_INFINITY]), [1, 1, 1, 1]);
 });
 
+test("the divider keeps its starting position when a column is already narrower than the minimum", () => {
+  assert.deepEqual(resizeProportionedPair([40, 200], 0, -3, 60, [1, 1], 200, 592), [40, 200]);
+  assert.deepEqual(resizeProportionedPair([40, 200], 0, 3, 60, [1, 1], 200, 592), [43, 197]);
+  assert.deepEqual(resizeProportionedPair([200, 40], 0, 3, 60, [1, 1], null, 240), [200, 40]);
+});
+
 test("resizeProportionedPair keeps wide-tightened and 3-column rows above MIN_COLUMN_WIDTH", () => {
   const renderedWidths = (ratios: number[], widths: number[], storedHeight: number, containerWidth: number): number[] => {
     const geom = multiRowGeometry(ratios, widths, storedHeight, MULTI_ROW_GAP)!;

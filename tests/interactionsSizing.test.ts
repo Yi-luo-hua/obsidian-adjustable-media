@@ -409,6 +409,32 @@ test("B1: row height handle starts from painted height on proportioned rows, but
   assert.match(latestOpener()!, /"height":210/);
 });
 
+test("an automatic row previews from its painted height and saves only within the stored range", async () => {
+  const { mount, commits, latestOpener } = await createInteractionsHarness();
+  const scene = mount(["<!-- vml -->", "![[a.png]] ![[b.png]]", "<!-- /vml -->"], {
+    "a.png": { w: 296, h: 1184 }, "b.png": { w: 296, h: 1184 },
+  });
+  const row = scene.root.querySelector(".vml-row")!;
+  row.querySelectorAll(".vml-media-frame").forEach((frame) => frame.setRect(296, 1184));
+  const handle = row.querySelector(".vml-row__height-handle")!;
+  const initialCap = row.props["--vml-frame-max-height"];
+
+  handle.dispatch("pointerdown", pointerEvent(100, 1200));
+  scene.doc.dispatch("pointermove", pointerEvent(100, 1197));
+  assert.equal(row.props["--vml-frame-max-height"], "1181px");
+  scene.doc.dispatch("pointerup", pointerEvent(100, 1197));
+  await flushMicrotasks();
+  assert.equal(commits.length, 0);
+  assert.equal(row.props["--vml-frame-max-height"], initialCap);
+
+  handle.dispatch("pointerdown", pointerEvent(100, 1200));
+  scene.doc.dispatch("pointermove", pointerEvent(100, 900));
+  assert.equal(row.props["--vml-frame-max-height"], "884px");
+  scene.doc.dispatch("pointerup", pointerEvent(100, 900));
+  await flushMicrotasks();
+  assert.equal(latestOpener(), '<!-- vml {"v":2,"rows":[{"height":884}]} -->');
+});
+
 test("B1: frame bottom and corner resize scales proportioned rows from rendered height and non-proportioned web-mixed rows from pre-Phase-1 base", async () => {
   const { mount, commits, latestOpener } = await createInteractionsHarness();
   const lines = [

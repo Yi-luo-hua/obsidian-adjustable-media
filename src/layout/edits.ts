@@ -131,12 +131,13 @@ function blockReadsBack(
 }
 
 const KNOWN_EXTRA_KEYS = new Set([
-  "kind", "width", "frameWidth", "wrap", "skip", "valign", "type", "cols", "gap",
+  "width", "frameWidth", "wrap", "skip", "valign", "type", "cols", "gap",
   "textAlign", "size", "align", "frameOffset", "caption",
 ]);
 
 function unknownExtra(block: V2Block): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(block.meta.extra).filter(([key]) => !KNOWN_EXTRA_KEYS.has(key)));
+  return Object.fromEntries(Object.entries(block.meta.extra).filter(([key]) =>
+    !KNOWN_EXTRA_KEYS.has(key) && !(block.meta.version === 3 && key === "kind")));
 }
 
 /** Whether every unknown block setting on `absorbed` is preserved identically on `base`. */
@@ -205,7 +206,8 @@ export function planDetachTextColumn(
     return null;
   }
   const detachedText = side === "left" ? block.leftText : block.rightText;
-  if (!detachedText || detachedText.lines.length === 0) {
+  if (!detachedText || detachedText.lines.length === 0
+    || textColumnBreaks(detachedText.lines.join("\n")).length > 0) {
     return null;
   }
   const first = block.rows[0];
@@ -413,6 +415,10 @@ export function planAddMediaToTextBlock(
   const nextLeft = mediaSide === "right" ? textBlock.leftText.lines : [];
   const nextRight = mediaSide === "left" ? textBlock.leftText.lines : [];
   const isV3 = embed.kind === "mermaid" || embed.kind === "web";
+  const extra = unknownExtra(textBlock);
+  if (isV3 && Object.hasOwn(extra, "kind")) {
+    return null;
+  }
   const caption = itemSettings?.caption ?? null;
   const item: LayoutItem = {
     embed,
@@ -450,7 +456,7 @@ export function planAddMediaToTextBlock(
     size: textModel.size,
     align: null,
     frameOffset: null,
-    extra: unknownExtra(textBlock),
+    extra,
   };
 
   const meta = metaFromModel(mergedModel);

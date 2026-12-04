@@ -140,6 +140,7 @@ function startTextColumnDrag(
 
   const gaps = moveGaps(lines);
   const canSwap = planSwapTextSides(block) !== null;
+  const rtl = win.getComputedStyle(root).direction === "rtl";
   const ghost = createDragGhost(doc, null, "text");
   const indicator = createDropIndicator(doc);
   let dragging = false;
@@ -163,6 +164,7 @@ function startTextColumnDrag(
       side,
       root.getBoundingClientRect(),
       mediaEl?.getBoundingClientRect() ?? null,
+      rtl,
     );
     if (sameBlock.insideRoot) {
       if (sameBlock.swapRect && canSwap) {

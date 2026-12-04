@@ -320,7 +320,7 @@ function openViewer(context: LayoutContext, position: ItemPosition): void {
         index = images.length;
       }
       images.push({
-        url: liveMediaUrl(media.url, media.file?.path),
+        url: media.url,
         alt: item.embed.alt || item.embed.target,
         file: media.file,
       });
@@ -361,7 +361,8 @@ function setUpItem(root: HTMLElement, itemEl: HTMLElement, position: ItemPositio
       if (
         root.hasClass("vml-layout--dragging")
         || root.hasClass("vml-layout--resizing")
-        || (typeof body?.hasClass === "function" && body.hasClass("vml-is-dragging"))
+        || (typeof body?.hasClass === "function"
+          && (body.hasClass("vml-is-dragging") || body.hasClass("vml-pointer-tracking")))
       ) {
         return;
       }
@@ -693,9 +694,9 @@ function setUpHeightHandle(rowEl: HTMLElement, row: number, fallbackHeight: numb
     event.stopPropagation();
     const root = rowEl.closest<HTMLElement>(".vml-layout");
     const storedHeight = context.model.rows[row]?.height ?? null;
-    const startHeight = clamp(measuredRowMediaHeight(rowEl, fallbackHeight), MIN_ROW_HEIGHT, MAX_ROW_HEIGHT);
+    const startHeight = measuredRowMediaHeight(rowEl, fallbackHeight);
     const narrowCapped = rowEl.hasClass("vml-row--proportioned") && storedHeight !== null && startHeight < storedHeight - 1;
-    let height = storedHeight ?? startHeight;
+    let height = storedHeight;
     const originalHeight = rowEl.style.getPropertyValue("--vml-row-height");
     let moved = false;
     handle.addClass("is-active");
@@ -715,6 +716,17 @@ function setUpHeightHandle(rowEl: HTMLElement, row: number, fallbackHeight: numb
         const target = narrowCapped && storedHeight !== null && dy >= 0
           ? Math.max(storedHeight, startHeight + dy)
           : startHeight + dy;
+        // Preview from the painted height even above the storage limit. An out-of-range
+        // release restores the automatic height; only a representable height is saved.
+        if (storedHeight === null && startHeight > MAX_ROW_HEIGHT && target > MAX_ROW_HEIGHT) {
+          height = null;
+          if (root) {
+            const rows = [...context.model.rows];
+            rows[row] = { ...rows[row], height: target };
+            applySizing(root, { ...context.model, rows });
+          }
+          return;
+        }
         height = clamp(target, MIN_ROW_HEIGHT, MAX_ROW_HEIGHT);
         if (root) applySizing(root, setRowHeight(context.model, row, height));
         else rowEl.setCssProps({ "--vml-row-height": `${height}px` });
@@ -723,6 +735,10 @@ function setUpHeightHandle(rowEl: HTMLElement, row: number, fallbackHeight: numb
       onEnd() {
         handle.removeClass("is-active");
         if (!moved) {
+          return;
+        }
+        if (height === null) {
+          restore();
           return;
         }
         const next = setRowHeight(context.model, row, height);
@@ -759,7 +775,7 @@ function setUpColumnHandle(itemEls: HTMLElement[], itemEl: HTMLElement, index: n
     const layoutRow = context.model.rows[row];
     const storedHeight = layoutRow?.height ?? null;
     const startWidths = itemEls.map((el) => el.getBoundingClientRect().width);
-    const ratios = rowEl?.hasClass("vml-row--proportioned") && storedHeight !== null
+    const ratios = rowEl?.hasClass("vml-row--proportioned")
       ? readRowRatios(itemEls, layoutRow?.items.some((item) => item.weight !== null) ?? false)
       : null;
     const availableWidth = ratios ? measureRowAvailableWidth(rowEl, itemEls.length, startWidths) : Number.POSITIVE_INFINITY;
@@ -785,7 +801,7 @@ function setUpColumnHandle(itemEls: HTMLElement[], itemEl: HTMLElement, index: n
           return;
         }
         const delta = move.clientX - event.clientX;
-        widths = ratios && storedHeight !== null
+        widths = ratios
           ? resizeProportionedPair(startWidths, index, delta, MIN_COLUMN_WIDTH, ratios, storedHeight, availableWidth)
           : resizePair(startWidths, index, delta, MIN_COLUMN_WIDTH);
         if (Math.abs((widths[index] ?? 0) - (startWidths[index] ?? 0)) <= 1e-6) {

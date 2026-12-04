@@ -68,12 +68,13 @@ export function textColumnSwapTarget(
   side: TextSide,
   rootRect: Rect,
   mediaRect: Rect | null,
+  rtl = false,
 ): { insideRoot: boolean; swapRect: Rect | null } {
   if (!contains(rootRect, x, y)) {
     return { insideRoot: false, swapRect: null };
   }
   const mid = (rootRect.left + rootRect.right) / 2;
-  if (side === "left") {
+  if ((side === "left") !== rtl) {
     const split = mediaRect ? mediaRect.left : mid;
     if (x >= split) {
       return {

@@ -414,6 +414,24 @@ test("planMergeTextAndMedia merges into empty side of a hasTextColumns block and
   assert.equal(findV2Blocks(dupApplied.text.split("\n")).length, 2);
 });
 
+test("V2 kind survives media/text merges, and colliding V3 upgrades are refused", () => {
+  const legacy = [
+    '<!-- vml {"v":2,"kind":"legacy"} -->', "![[a.png]]", "<!-- /vml -->", "",
+    '<!-- vml {"type":"text"} -->', "Text", "<!-- /vml -->",
+  ];
+  const merged = planMergeTextAndMedia(nth(legacy, 1), nth(legacy), "right", "media");
+  assert.equal(nth(apply(legacy, merged)).meta.extra.kind, "legacy");
+
+  const text = ['<!-- vml {"v":2,"type":"text","kind":"legacy"} -->', "Text", "<!-- /vml -->"];
+  const edit = planAddMediaToTextBlock(nth(text), embedOf("![[a.png]]"), "right");
+  assert.equal(nth(apply(text, [edit])).meta.extra.kind, "legacy");
+  const mermaid = format.mermaidEmbed(["```mermaid", "graph TD", "A-->B", "```"], 0, 3);
+  assert.equal(planAddMediaToTextBlock(nth(text), mermaid, "right"), null);
+  const v3 = '<!-- vml {"v":3,"kind":"media","rows":[{"items":1}]} -->';
+  const withV3 = [...text, "", v3, "![[a.png]]", "<!-- /vml -->"];
+  assert.equal(planMergeTextAndMedia(nth(withV3), nth(withV3, 1), "left", "media"), null);
+});
+
 test("planMergeTextAndMedia refuses manual +++ breaks, cols, conflicting unknown extra, non-editable, and standalone embeds", () => {
   const media = nth(["<!-- vml -->", "![[a.png]]", "<!-- /vml -->"]);
 

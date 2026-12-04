@@ -331,7 +331,11 @@ function createStaticExportHandle(
         // Start the unified wall-clock deadline before Markdown rendering so `timeoutMs` covers
         // the entire Markdown, diagram, media, and font wait budget.
         deadline.start();
-        await MarkdownRenderer.render(app, bodyMarkdown, content, request.sourcePath, child);
+        await renderBeforeDeadline(
+          () => MarkdownRenderer.render(app, bodyMarkdown, content, request.sourcePath, child),
+          deadline,
+          onAbort,
+        );
         ensureActive();
         markCaptions(content, plan.markdown, plan.leadingContext);
         if (renderWebEmbeds) {
@@ -504,6 +508,29 @@ function createUnifiedDeadline(win: Window, timeoutMs: number): UnifiedDeadline 
       listeners.clear();
     },
   };
+}
+
+async function renderBeforeDeadline(
+  render: () => Promise<void>,
+  deadline: UnifiedDeadline,
+  onAbort: (cb: () => void) => () => void,
+): Promise<void> {
+  let stopDeadline = (): void => {};
+  let stopAbort = (): void => {};
+  try {
+    const interrupted = new Promise<never>((_resolve, reject) => {
+      stopDeadline = deadline.onExpire(() => {
+        const error = new Error("Static export timed out while rendering Markdown");
+        error.name = "TimeoutError";
+        reject(error);
+      });
+      stopAbort = onAbort(() => reject(createAbortError()));
+    });
+    await Promise.race([interrupted, render()]);
+  } finally {
+    stopDeadline();
+    stopAbort();
+  }
 }
 
 function waitWithDeadline(

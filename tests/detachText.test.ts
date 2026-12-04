@@ -46,6 +46,11 @@ function apply(lines: readonly string[], edits: ReadonlyArray<BlockEdit | null> 
 // Pure planner: planDetachTextColumn
 // ---------------------------------------------------------------------------
 
+test("detach refuses text whose literal +++ would become a column break", () => {
+  const source = nth(["<!-- vml -->", "First", "", "+++", "", "Second", "![[a.png]]", "<!-- /vml -->"]);
+  assert.equal(planDetachTextColumn(source, "left", "before"), null);
+});
+
 test("planDetachTextColumn detaches left-only (before) and right-only (after) with metadata inheritance, cleanup, and keepListOpen", () => {
   // Left-only with textAlign, size, valign, width, caption, row settings, unknown extra, and list ending.
   const leftOnly = [
@@ -507,6 +512,13 @@ test("textColumnSwapTarget distinguishes own column (no-op), opposite side (swap
     swapRect: { left: 0, right: 200, top: 100, bottom: 260 },
   });
   assert.deepEqual(textColumnSwapTarget(120, 300, "right", rootRect, mediaLeft), { insideRoot: false, swapRect: null });
+
+  // RTL reverses the on-screen sides without changing the stored text-side identity.
+  assert.deepEqual(textColumnSwapTarget(320, 150, "left", rootRect, mediaLeft, true), { insideRoot: true, swapRect: null });
+  assert.deepEqual(textColumnSwapTarget(120, 150, "left", rootRect, mediaLeft, true), {
+    insideRoot: true,
+    swapRect: { left: 0, right: 200, top: 100, bottom: 260 },
+  });
 
   // Both-sides layout: dragging left over media or right column swaps; dragging right over media or left swaps
   assert.deepEqual(textColumnSwapTarget(200, 150, "left", rootRect, mediaMid), {

@@ -217,8 +217,21 @@ test("half-block selections never expand and strip only parsed V2/V3 opener/clos
     range: { from: { line: 7, ch: 0 }, to: { line: 9, ch: 13 } },
   });
   assert.equal(insideCode.blocks.length, 0);
-  assert.equal(insideCode.leadingContext, "code");
-  assert.equal(insideCode.markdown, "<!-- vml -->\n![[code.png]]\n<!-- /vml -->");
+  assert.equal(insideCode.leadingContext, "text");
+  assert.equal(insideCode.markdown, "```html\n<!-- vml -->\n![[code.png]]\n<!-- /vml -->");
+});
+
+test("selection resumes a clipped code fence without consuming later prose", () => {
+  const source = ["Before", "> ~~~~js", "> const value = 1;", ">     ~~~~", "> ~~~~", "", "**After**"].join("\n");
+  const plan = planStaticExport(source, "c", {
+    range: { from: { line: 2, ch: 8 }, to: { line: 6, ch: 9 } },
+  });
+  assert.equal(plan.markdown, "~~~~~js\nvalue = 1;\n    ~~~~\n~~~~~\n\n**After**");
+
+  const nestedList = ["- ```js", "  before();", "  selected();", "  ```"].join("\r\n");
+  assert.equal(planStaticExport(nestedList, "c", {
+    range: { from: { line: 2, ch: 0 }, to: { line: 3, ch: 3 } },
+  }).markdown, "```js\nselected();\n```");
 });
 
 test("callouts preserve exact top-level index alignment including unsized placeholders across slices", () => {
@@ -349,12 +362,12 @@ test("leadingContext preserves code/math/comment state across partial selections
   const codeToProse = planStaticExport(source, "c", {
     range: { from: { line: 13, ch: 0 }, to: { line: 15, ch: 28 } },
   });
-  assert.equal(codeToProse.leadingContext, "code");
+  assert.equal(codeToProse.leadingContext, "text");
   const numberedCode = numberMarkdown(codeToProse.markdown, refIndex, "en", codeToProse.leadingContext);
   const codeLines = numberedCode.split("\n");
-  assert.equal(codeLines[0], 'const sample = "@fig:two {#fig:fake}";');
-  assert.match(codeLines[2] ?? "", /data-vml-ref="fig:two">Figure 2/);
-  assert.match(codeLines[2] ?? "", /data-vml-ref="eq:second">Eq\. \(2\)/);
+  assert.deepEqual(codeLines.slice(0, 3), ["```ts", 'const sample = "@fig:two {#fig:fake}";', "```"]);
+  assert.match(codeLines[3] ?? "", /data-vml-ref="fig:two">Figure 2/);
+  assert.match(codeLines[3] ?? "", /data-vml-ref="eq:second">Eq\. \(2\)/);
 
   // Selection starting inside HTML comment and continuing into prose (lines 17..19):
   const commentToProse = planStaticExport(source, "cm", {

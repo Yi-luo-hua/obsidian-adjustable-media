@@ -551,7 +551,7 @@ async function createStaticHarness(options: StaticHarnessOptions = {}) {
 }
 
 const flushMicrotasks = async (): Promise<void> => {
-  for (let i = 0; i < 8; i += 1) {
+  for (let i = 0; i < 16; i += 1) {
     await Promise.resolve();
   }
 };
@@ -809,7 +809,7 @@ test("unified timeoutMs covers Markdown render + stalled tasks + videos (Chromiu
   assert.equal(hTimeout.lastLayoutOpts[0]?.signal?.aborted, true);
   handleTimeout.dispose();
 
-  // Case 3: deadline expires DURING slow MarkdownRenderer.render -> subsequent tasks & media do NOT get a fresh timer.
+  // Case 3: a stalled Markdown render rejects at the same deadline and cleans up its root.
   let finishSlowRender!: () => void;
   const hSlowMd = await createStaticHarness({
     renderMarkdown(md, content) {
@@ -821,13 +821,6 @@ test("unified timeoutMs covers Markdown render + stalled tasks + videos (Chromiu
           resolve();
         };
       });
-    },
-    renderLayoutImpl(slot, opts) {
-      opts.renderTasks?.push(new Promise<void>(() => {}));
-      const root = slot.createDiv({ cls: "vml-layout" });
-      const pendingImg = root.createEl("img");
-      pendingImg.complete = false;
-      return root;
     },
   });
   const handleSlowMd = hSlowMd.renderStaticExport({}, {
@@ -842,12 +835,13 @@ test("unified timeoutMs covers Markdown render + stalled tasks + videos (Chromiu
   assert.deepEqual([...hSlowMd.win.timers.values()].map((t) => t.ms), [300]);
   // Deadline fires before MarkdownRenderer.render completes.
   hSlowMd.win.flushTimers(300);
-  finishSlowRender();
-  await handleSlowMd.ready;
-  // No fresh timer was started for hung tasks/images, and layout signal was aborted cleanly.
+  await assert.rejects(handleSlowMd.ready, { name: "TimeoutError" });
   assert.equal(hSlowMd.win.timers.size, 0);
-  assert.equal(hSlowMd.lastLayoutOpts[0]?.signal?.aborted, true);
-  handleSlowMd.dispose();
+  assert.equal(hSlowMd.container.children.length, 0);
+  finishSlowRender();
+  await flushMicrotasks();
+  assert.equal(hSlowMd.lastLayoutOpts.length, 0);
+  assert.equal(hSlowMd.container.children.length, 0);
 });
 
 test("selection export preserves whole-note crossref numbering via refSource and respects leadingContext", async () => {
@@ -874,9 +868,9 @@ test("selection export preserves whole-note crossref numbering via refSource and
   });
   await sliceHandle.ready;
   const renderedLines = h.lastRenderedMarkdown.split("\n");
-  assert.equal(renderedLines[0], 'const ignored = "@fig:two";');
-  assert.match(renderedLines[2] ?? "", /data-vml-ref="fig:two">Figure 2/);
-  assert.equal(h.lastMarkCaptions?.leadingContext, "code");
+  assert.deepEqual(renderedLines.slice(0, 3), ["```ts", 'const ignored = "@fig:two";', "```"]);
+  assert.match(renderedLines[3] ?? "", /data-vml-ref="fig:two">Figure 2/);
+  assert.equal(h.lastMarkCaptions?.leadingContext, "text");
   sliceHandle.dispose();
 
   // Case 2: already-sliced fragment in `source` with full note in `refSource`.

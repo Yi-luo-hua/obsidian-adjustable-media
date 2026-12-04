@@ -135,8 +135,9 @@ export function resizeProportionedPair(
   const minCol = Number.isFinite(minColumnWidth) && minColumnWidth > 0 ? minColumnWidth : 0;
 
   if (storedHeight === null || !Number.isFinite(storedHeight) || storedHeight <= 0) {
-    const floor = Math.min(minCol, total / 2);
-    const nextLeft = Math.min(total - floor, Math.max(floor, left + delta));
+    const leftFloor = Math.min(minCol, total / 2, left);
+    const rightFloor = Math.min(minCol, total / 2, right);
+    const nextLeft = Math.min(total - rightFloor, Math.max(leftFloor, left + delta));
     const result = [...startWidths];
     result[index] = nextLeft;
     result[index + 1] = total - nextLeft;
@@ -158,8 +159,8 @@ export function resizeProportionedPair(
     Number.isFinite(contScale) ? (total * contScale) / 2 : Number.POSITIVE_INFINITY,
     otherMaxInv > 0 ? (storedHeight * total) / (2 * otherMaxInv) : Number.POSITIVE_INFINITY,
   );
-  const leftFloor = Math.min(pairCap, storedHeight * ratios[index]);
-  const rightFloor = Math.min(pairCap, storedHeight * ratios[index + 1]);
+  const leftFloor = Math.min(pairCap, storedHeight * ratios[index], left * startScale);
+  const rightFloor = Math.min(pairCap, storedHeight * ratios[index + 1], right * startScale);
 
   let otherBound = Number.POSITIVE_INFINITY;
   for (let i = 0; i < count; i += 1) {

@@ -1,6 +1,7 @@
 import { Modal, setIcon, type App, type TFile } from "obsidian";
 
 import { copyImageBitmap } from "./imageCopy.ts";
+import { liveMediaUrl, trackLiveMedia } from "./mediaRefresh.ts";
 import { t } from "./messages.ts";
 import { trackPointer } from "./pointer.ts";
 
@@ -28,6 +29,7 @@ export class MediaViewer extends Modal {
   private stageEl: HTMLElement | null = null;
   private imageEl: HTMLImageElement | null = null;
   private counterEl: HTMLElement | null = null;
+  private stopTrackingImage: (() => void) | undefined;
 
   constructor(app: App, images: ViewerImage[], index: number) {
     super(app);
@@ -126,6 +128,8 @@ export class MediaViewer extends Modal {
   }
 
   override onClose(): void {
+    this.stopTrackingImage?.();
+    this.stopTrackingImage = undefined;
     this.contentEl.empty();
   }
 
@@ -135,7 +139,8 @@ export class MediaViewer extends Modal {
       return;
     }
     const win = this.containerEl.ownerDocument?.defaultView ?? undefined;
-    void copyImageBitmap(this.app, { file: current.file ?? null, url: current.url, imgEl: this.imageEl }, win);
+    const url = this.imageEl?.src || current.url;
+    void copyImageBitmap(this.app, { file: current.file ?? null, url, imgEl: this.imageEl }, win);
   }
 
   private go(step: number): void {
@@ -148,7 +153,13 @@ export class MediaViewer extends Modal {
     if (!image || !this.imageEl) {
       return;
     }
-    this.imageEl.src = image.url;
+    this.stopTrackingImage?.();
+    this.stopTrackingImage = undefined;
+    const file = image.file;
+    this.imageEl.src = file ? liveMediaUrl(this.app.vault.getResourcePath(file), file.path) : image.url;
+    if (file) {
+      this.stopTrackingImage = trackLiveMedia(file.path, this.imageEl, "image");
+    }
     this.imageEl.alt = image.alt;
     this.counterEl?.setText(`${this.index + 1} / ${this.images.length}`);
     this.zoom = 1;

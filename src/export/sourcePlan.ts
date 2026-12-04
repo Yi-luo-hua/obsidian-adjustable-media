@@ -1,6 +1,7 @@
 import { findV2Blocks, isDrawable, type V2Block } from "../format/v2.ts";
 import { calloutImages, type CalloutImages } from "../layout/calloutImages.ts";
 import {
+  resumeCodeFence,
   scanMarkdownConstructs,
   scanMarkdownContainers,
   scanMarkdownLines,
@@ -136,7 +137,7 @@ export function planStaticExport(
     }
   }
 
-  const leadingContext = computeLeadingContext(
+  let leadingContext = computeLeadingContext(
     sliceFirstLine,
     contexts,
     opens,
@@ -144,8 +145,28 @@ export function planStaticExport(
     slicedLines.get(sliceFirstLine) ?? "",
   );
 
+  let markdownFirstLine = sliceFirstLine;
+  let codeOpener: string | undefined;
+  if (normalizedRange && contexts[sliceFirstLine] === "code"
+    && (!opens[sliceFirstLine] || normalizedRange.from.ch > 0)) {
+    let opening = sliceFirstLine;
+    while (opening > 0 && contexts[opening] === "code" && !opens[opening]) opening--;
+    const firstBodyLine = opening === sliceFirstLine ? opening + 1 : sliceFirstLine;
+    const selectedCode = [];
+    for (let line = firstBodyLine; line <= sliceLastLine && contexts[line] === "code" && !opens[line]; line++) {
+      selectedCode.push({ line: stripCarriageReturn(fullLines[line]), from: selStart(line), to: selEnd(line) });
+    }
+    const resumed = resumeCodeFence(stripCarriageReturn(fullLines[opening]), selectedCode);
+    if (resumed) {
+      leadingContext = "text";
+      markdownFirstLine = firstBodyLine;
+      codeOpener = resumed.opener;
+      resumed.lines.forEach((line, index) => slicedLines.set(firstBodyLine + index, line));
+    }
+  }
+
   const preAnchorLines: string[] = [];
-  for (let line = sliceFirstLine; line <= sliceLastLine; line += 1) {
+  for (let line = markdownFirstLine; line <= sliceLastLine; line += 1) {
     const slotIndex = blockByOpenLine.get(line);
     if (slotIndex !== undefined) {
       preAnchorLines.push("", `<div data-vml-print="${token}-${slotIndex}"></div>`, "");
@@ -157,7 +178,7 @@ export function planStaticExport(
 
   // Prevent a non-frontmatter slice starting on a `---` thematic break from being misread as YAML frontmatter.
   if (
-    contexts[sliceFirstLine] !== "frontmatter"
+    !codeOpener && contexts[sliceFirstLine] !== "frontmatter"
     && preAnchorLines.length > 0
     && stripCarriageReturn(preAnchorLines[0] ?? "").trimEnd() === "---"
   ) {
@@ -165,6 +186,7 @@ export function planStaticExport(
   }
 
   const isEmpty = includedBlocks.length === 0 && preAnchorLines.every((line) => line.trim() === "");
+  if (codeOpener) preAnchorLines.unshift(codeOpener);
   const callouts = isEmpty ? [] : calloutImages(preAnchorLines);
 
   const slotAnchors: string[][] = includedBlocks.map(() => []);
@@ -237,8 +259,8 @@ export function planStaticExport(
     }
   }
 
-  const outputLines: string[] = [];
-  for (let line = sliceFirstLine; line <= sliceLastLine; line += 1) {
+  const outputLines: string[] = codeOpener ? [codeOpener] : [];
+  for (let line = markdownFirstLine; line <= sliceLastLine; line += 1) {
     const slotIndex = blockByOpenLine.get(line);
     if (slotIndex !== undefined) {
       outputLines.push("", `<div data-vml-print="${token}-${slotIndex}"></div>`, "");

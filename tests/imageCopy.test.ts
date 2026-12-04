@@ -1321,6 +1321,9 @@ test("interactions menu exposes vml-copy before vml-move/file-menu, and Ctrl/Cmd
   doc.body.addClass("vml-is-dragging");
   assert.equal(imgItemEl.dispatch("keydown", { key: "c", ctrlKey: true }).prevented, false);
   doc.body.removeClass("vml-is-dragging");
+  doc.body.addClass("vml-pointer-tracking");
+  assert.equal(imgItemEl.dispatch("keydown", { key: "c", ctrlKey: true }).prevented, false);
+  doc.body.removeClass("vml-pointer-tracking");
   assert.equal(copiedEmbeds.length, 4);
 
   // 5d. Editable targets and iframes inside .vml-item must NOT be hijacked even when document selection is collapsed
@@ -1361,7 +1364,7 @@ test("interactions menu exposes vml-copy before vml-move/file-menu, and Ctrl/Cmd
   assert.equal(viewerCalls.length, 1);
   assert.equal(viewerCalls[0]?.index, 0);
   assert.equal(viewerCalls[0]?.images[0]?.file, fakeFile);
-  assert.equal(viewerCalls[0]?.images[0]?.url, "app://vault/assets/hero.png?v=2");
+  assert.equal(viewerCalls[0]?.images[0]?.url, "app://vault/assets/hero.png");
 });
 
 test("MediaViewer renders accessible copy button and handles click, Enter/Space, and Mod+C scope binding", async () => {
@@ -1396,8 +1399,10 @@ test("MediaViewer renders accessible copy button and handles click, Enter/Space,
     }
   }
 
+  const revisions = new Map<string, string>();
+  const tracking = new Map<string, MockDomNode>();
   const { MediaViewer } = await mockedModule<{
-    MediaViewer: new (app: unknown, images: ViewerImage[], index: number) => FakeModal & { onOpen(): void };
+    MediaViewer: new (app: unknown, images: ViewerImage[], index: number) => FakeModal & { onOpen(): void; onClose(): void };
   }>(
     new URL("../src/view/mediaViewer.ts", import.meta.url),
     {
@@ -1413,6 +1418,13 @@ test("MediaViewer renders accessible copy button and handles click, Enter/Space,
           return true;
         },
       },
+      "./mediaRefresh.ts": {
+        liveMediaUrl: (url: string, path: string) => url + (revisions.get(path) ?? ""),
+        trackLiveMedia(path: string, element: MockDomNode) {
+          tracking.set(path, element);
+          return () => tracking.delete(path);
+        },
+      },
       "./messages.ts": { t: (key: string) => key },
       "./pointer.ts": { trackPointer() {} },
     },
@@ -1421,7 +1433,7 @@ test("MediaViewer renders accessible copy button and handles click, Enter/Space,
   const fileA = { path: "a.png", extension: "png" };
   const fileB = { path: "b.jpg", extension: "jpg" };
   const viewer = new MediaViewer(
-    { vault: {} },
+    { vault: { getResourcePath: (file: { path: string }) => `app://vault/${file.path}` } },
     [
       { url: "app://vault/a.png", alt: "A", file: fileA as never },
       { url: "app://vault/b.jpg", alt: "B", file: fileB as never },
@@ -1479,4 +1491,12 @@ test("MediaViewer renders accessible copy button and handles click, Enter/Space,
   assert.equal(enterRes.stopped, true);
   assert.equal(copied.length, 3);
   assert.equal(copied[2]?.source.file, fileB);
+
+  assert.deepEqual([...tracking.keys()], [fileB.path]);
+  revisions.set(fileA.path, "?vml-rev=10");
+  rightBinding.handler();
+  assert.deepEqual([...tracking.keys()], [fileA.path]);
+  assert.equal(imgEl.src, "app://vault/a.png?vml-rev=10");
+  viewer.onClose();
+  assert.equal(tracking.size, 0);
 });
