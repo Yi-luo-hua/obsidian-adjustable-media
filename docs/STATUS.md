@@ -1,6 +1,6 @@
 # 项目状态
 
-更新于 2026-11-27。当前公开最新版本为 **1.2.0**。尚未完成与待推进事项统一维护在 [待办与路线图](plans/layout-redesign/09-progress-and-next-steps.md)。
+更新于 2026-12-04。当前公开最新版本为 **1.2.0**（开发分支 `feat/export-and-unified-multirow` 已开 [PR #60](https://github.com/Yi-luo-hua/obsidian-adjustable-media/pull/60) 待合并发版）。尚未完成与待推进事项统一维护在 [待办与路线图](plans/layout-redesign/09-progress-and-next-steps.md)。
 
 ## 版本与交付状态
 
@@ -26,9 +26,9 @@
 
 ## 当前已知限制与 Open Issues
 
-- **Issue [#37](https://github.com/Yi-luo-hua/obsidian-adjustable-media/issues/37)**（Open，未认定修复）：报告阅读模式两列图片破图。常规路径测试均正常；在临时覆盖附件文件的受控场景下曾复现编辑缓存与阅读刷新不同步（[排查记录](archive/2026-11-04-reading-image-issue37.md)），仍待原始笔记与环境复现信息。
+- **Issue [#37](https://github.com/Yi-luo-hua/obsidian-adjustable-media/issues/37)**（Open，未认定修复）：报告阅读模式两列图片破图。常规路径测试均正常；在临时覆盖附件文件的受控场景下曾复现编辑缓存与阅读刷新不同步（[排查记录](archive/2026-11-04-reading-image-issue37.md)）。当前开发分支 `feat/export-and-unified-multirow` 已补充附件原位修改实时刷新（`mediaRefresh.ts`），仍待原始笔记与环境复现确认。
 - **Issue [#29](https://github.com/Yi-luo-hua/obsidian-adjustable-media/issues/29)**（Open，未认定修复）：报告靠右浮动图片使上方正文变半宽。测试库暂未复现，仍待最小复现笔记与主题/CSS 片段信息。
-- **移动端验证范围边界**：`0.8.0` 完成了 Android / iPhone / iPad 基础验证；`0.9.0`–`1.2.0` 新增与调整的功能（包括 Canvas、Callout 缩放、Excalidraw、表格包装、网页嵌入、整组图注、窄块横向摆放、外链图片、样式恢复与 PDF++ 矩形选区布局）均未在移动端真机复测，详见 [移动适配记录](plans/layout-redesign/mobile-adaptation.md)。
+- **移动端验证范围边界**：`0.8.0` 完成了 Android / iPhone / iPad 基础验证；`0.9.0`–`1.2.0` 新增与调整的功能（包括 Canvas、Callout 缩放、Excalidraw、表格包装、网页嵌入、整组图注、窄块横向摆放、外链图片、样式恢复与 PDF++ 矩形选区布局）以及 `feat/export-and-unified-multirow` 分支中的三端统一多图几何、PDF/导出预览弹窗、附件实时刷新、图片/嵌入复制和图文互转/拆出均未在移动端真机复测（`export-as-png` 仅限桌面端），详见 [移动适配记录](plans/layout-redesign/mobile-adaptation.md)。
 - **功能边界**：
   - 全库批量移除只处理 Markdown 文件中可编辑的顶层布局注释，不扫描 Canvas 文字卡片，也不移除 Callout 图片设置。
   - Canvas 仅支持卡片内部布局，不支持跨卡片拖放布局或 Canvas 内交叉引用跳转。
@@ -37,5 +37,6 @@
 
 ## 遗留分支与规划队列
 
-- 完整浮动规划器（W02/W03 原型 `codex/w02-candidate-measurement`）、拖动动画预览（`35`）及并列组（W06/R2，两份 ADR 仍为 `proposed`）均未合入 `main`，详见 [待办与路线图](plans/layout-redesign/09-progress-and-next-steps.md) 与 [工作树与分支](WORKTREES.md)。
+- 导出与日常体验大更新分支 `feat/export-and-unified-multirow`（多图统一几何、PDF/PNG 统一导出预览与 `exportV1` 合作接口、附件原地修改热刷新、块内复制图片／嵌入、图文互换与文图合并／拆出）已提交至 [PR #60](https://github.com/Yi-luo-hua/obsidian-adjustable-media/pull/60) 待审阅合入。
+- 未启动的新规划项（图片统一画幅与非破坏性裁剪／显示旋转、导出 Phase 4 Typst / LaTeX Pandoc Filter、导出生态跨平台／第三方主题补测）以及遗留原型（完整浮动规划器 W02/W03 `codex/w02-candidate-measurement`、拖动动画预览 `35`、并列组 W06/R2）均统一登记在 [待办与路线图](plans/layout-redesign/09-progress-and-next-steps.md) 与 [工作树与分支](WORKTREES.md)。
 - 历史逐次验证、早期探针与清理快照统一留在 [历史归档索引](archive/README.md)。

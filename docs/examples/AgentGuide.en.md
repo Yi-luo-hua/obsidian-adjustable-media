@@ -71,7 +71,7 @@ Numbers are rounded to 3 decimal places when serialized by the plugin. Omit defa
 | --- | --- | --- | --- | --- |
 | `items` | V3 rows | Positive integer | Source lines | Number of media items in logical row `i` (recommended max `4`). **If any row specifies `items`, every row must specify a positive integer `items` and their sum must equal the exact total media item count**—otherwise the block errors and becomes read-only. |
 | `heights` | V3 web rows | `(number \| null)[]` | Inherit row | Length must match row item count; each number is `80`–`900` px, `null` inherits row/iframe height. |
-| `height` | All media rows | `number` (`80`–`900`) | `220` | Shared row height in px (rounded and clamped to `80`–`900`). |
+| `height` | All media rows | `number` (`80`–`900`) | Unset (`220` fallback for web/unproportioned) | Row height cap in px (rounded and clamped to `80`–`900`). Proportioned multi-item rows omit `height` to fill available container width proportionally. |
 | `widths` | Multi-item rows | `number[]` (positive) | Equal / ratio | Relative column width weights (e.g. `[1.2, 0.8]`); length must match item count. |
 | `width` | Single-item rows | `number` (`0.1`–`1`) | Natural / full | Share of row width; ignored on multi-item rows. |
 | `align` | Single-item rows | `"left"` \| `"center"` \| `"right"` | `"center"` | Horizontal placement in row; ignored on multi-item rows. |

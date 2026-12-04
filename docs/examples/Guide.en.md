@@ -25,6 +25,7 @@ where $B \in \mathbb{R}^{d \times r}, A \in \mathbb{R}^{r \times k}$, with rank 
 - **In-place editing**: Click the text on the right to edit directly; press `Esc` to exit.
 - **Vertical alignment**: Right-click the image to switch text alignment to top, center, or bottom.
 - **Add text box**: Right-click text in the layout block to add a text column on the left or right.
+- **Swap, merge & detach**: Choose "Swap media and text" (or drag media onto the text column) to flip sides; choose "Detach text to block" or drag the text column grip to detach it to any paragraph gap; drag a text box onto a media block to merge them.
 - **Independent outer frame resize & alignment**: Drag the outer frame edges or corner to resize the whole media-and-text block independently of the media column share, and use the context menu to align narrower blocks.
 
 ---
@@ -146,7 +147,9 @@ sequenceDiagram
 | Action / Feature | Path & Notes |
 | --- | --- |
 | **Create layout** | Select content → right-click "Wrap selection in a layout"; or right-click a standalone image, Mermaid, Excalidraw, PDF++ selection, web embed handle, or top-level table and choose "Wrap in a layout". |
-| **Drag into a layout** | Drag standalone media from the same note and pane into an existing layout (into a row or between rows). |
-| **Merge / unwrap / clean** | Command palette includes `Merge with the next layout`, `Insert column break`, `Remove the layout comments here`, `Remove layout comments from all notes…`, and `View release notes`. |
+| **Drag, merge & detach** | Drag standalone media from the same note and pane into an existing layout (into a row, between rows, or onto a text box to merge); swap sides, merge text+media blocks, or detach text columns. |
+| **Copy & live refresh** | Right-click a layout item for "Copy image" or "Copy embed", press `Ctrl/Cmd+C` on a focused item, or copy from the image viewer; vault image/video edits refresh live across views. |
+| **Export preview & PNG** | Note menu "Export preview…" previews PDF paper, margins, scale, and downgrades with one-click native PDF export; on desktop, preview and export full notes or selections ("Export selection as PNG…") to PNG. |
+| **Commands** | Command palette includes `Merge with the next layout`, `Insert column break`, `Preview print layout`, `Export as PNG` (desktop), `Remove the layout comments here`, `Remove layout comments from all notes…`, and `View release notes`. |
 | **Borders & highlight color** | Borders highlight on hover or while editing by default; enable "Keep layout borders highlighted" or "Show layout borders in reading view" in settings, and customize "Layout border color". |
 | **Automation & language** | Enable "Convert dropped and pasted media" in settings, and configure "Interface language" and "Language of figure and table numbers". |

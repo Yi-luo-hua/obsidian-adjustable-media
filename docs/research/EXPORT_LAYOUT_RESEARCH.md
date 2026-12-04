@@ -1,6 +1,6 @@
 # PDF 与图片导出排版研究与方案设计
 
-> 状态：研究、实测与架构收敛完成，**Phase 1（路线 A 三端统一多图几何与 PDF 分页重构）与 Phase 2（静态导出核心、合作接口与内置桌面 PNG 导出）均已在分支 `feat/export-and-unified-multirow` 完成实施与真机验收**（2026-12-03）。本文汇总用户反馈、源码级根因定位、排版引擎设计借鉴、专用测试库（`vml-test-vault`）实测证据，以及与 Codex（`gpt-6.2-astra` / `high`）两轮架构讨论后的定型方案。
+> 状态：研究、实测与架构收敛完成，**Phase 1（路线 A 三端统一多图几何与 PDF 分页重构）、Phase 2（静态导出核心、合作接口与内置桌面 PNG 导出）与 Phase 3（统一只读 PDF / PNG 导出预览、桌面另存为、PNG 实时网页嵌入与 PR 审阅回归修复）均已在分支 `feat/export-and-unified-multirow` 完成实施与验证**（2026-12-03–2026-12-04）；Phase 4（Typst / LaTeX Pandoc Lua Filter）见 [Phase 4 任务记录](../plans/export-phase4-pandoc-filter.md)。本文汇总用户反馈、源码级根因定位、排版引擎设计借鉴、专用测试库（`vml-test-vault`）实测证据，以及与 Codex（`gpt-6.2-astra` / `high`）两轮架构讨论后的定型方案。
 
 ## 1. 问题背景与用户反馈
 
@@ -259,7 +259,7 @@
 
 - **未在真实第三方 Better Export PDF 插件中做端到端导出复测**：测试库未安装该第三方插件，本次已通过单元测试验证 `printPlan` 对块前／块后／块内 `.blockid` 锚点注入与去重逻辑，并在 Obsidian 测试库核验了 `metadataCache.getFileCache(file).blocks` 索引格式。
 - **未做移动端真机与第三方主题（如 Maple / Blue Topaz）本轮导出复测**：桌面默认主题已验证；移动端继续共用同一纯 CSS 比例盒与渲染核心，未引入桌面专属 API。
-- **Phase 2 已在下方第 8 节完成实施与验收；Phase 3（纸面宽度预览）与 Phase 4（Typst/LaTeX Filter）尚未开始**。
+- **Phase 2 与 Phase 3 已分别在下方第 8 节、第 9 节合入 `feat/export-and-unified-multirow` 完成实施与验证；Phase 4（Typst / LaTeX Pandoc Filter）见 [Phase 4 任务记录](../plans/export-phase4-pandoc-filter.md)**。
 
 ---
 
@@ -304,31 +304,37 @@
 - **未在真实移动端（Android / iOS / iPadOS）真机运行本轮构建**：已通过 `main.js` 静态导入扫描与单元测试验证移动端安全隔离（无静态 Electron／Node 导入、`export-as-png` 仅桌面注册），真机加载留待移动端实测窗口补测。
 - **未在第三方 Better Export PDF / Export Image 实装插件中做端到端二进制联动复测**：已通过单元测试覆盖未挂载 `.print` 宿主、`.blockid` 保留、`isInsideStaticExport` 重入保护与 `plugin.api.exportV1` 契约。
 - **未在 macOS / Linux 桌面环境及第三方主题（如 Maple / Blue Topaz）复测 PNG 截图**：Windows 桌面端默认主题与 1.0×／1.25× 缩放、弹出窗已完整实测。
-- **Phase 3（纸面宽度参考预览）已在独立分支 `feat/print-width-preview` 完成代码与自动化验证（见第 9 节）；Phase 4（Typst / LaTeX Pandoc Filter）尚未实施**。
+- **Phase 3（统一 PDF / PNG 导出预览与网页嵌入）已在下方第 9 节合入 `feat/export-and-unified-multirow`；Phase 4（Typst / LaTeX Pandoc Filter）见 [Phase 4 任务记录](../plans/export-phase4-pandoc-filter.md)**。
 
 ---
 
-## 9. Phase 3 实施记录：纸面宽度参考预览（2026-12-03）
+## 9. Phase 3 与 PR 审阅迭代记录：统一导出预览、网页嵌入与回归修复（2026-12-03–2026-12-04）
 
-分支：`feat/print-width-preview`（基于 `be6da5f` 独立切出，不触动公开 `ExportApiV1` 契约）。
+分支：`feat/export-and-unified-multirow`（由 `feat/print-width-preview` 合入并统一为双标签导出预览，同步纳入后续审阅回归修复）。
 
-### 9.1 核心实现与关键避坑
+### 9.1 核心实现与关键演进
 
-- **纯纸面与可打印区几何 [src/export/paperPresets.ts](../../src/export/paperPresets.ts)**：
-  - 支持 A4（`210 × 297 mm`）、Letter（`215.9 × 279.4 mm`）与自定义宽度（`320..1400 px`，标准 A4 比例高度），纵／横向、边距预设（`default` `10 mm`、`none` `0 mm`、`narrow` `6 mm`、`wide` `25 mm`）与 PDF 缩放比（`50..100%`，按 `(paperMm - 2 * marginMm) * (96 / 25.4) / (downscalePercent / 100)` 计算真实 CSS 版心宽与纸面高）。
+- **对齐 Obsidian 原生 PDF 参数的纯纸面几何 [src/export/paperPresets.ts](../../src/export/paperPresets.ts)**：
+  - 对齐 Obsidian 原生 PDF 导出下拉框的 6 种纸张尺寸（`A3`、`A4`、`A5`、`Legal`、`Letter`、`Tabloid`）、纵／横向、3 种页边距预设（`default` `10.16 mm` / `0.4 in`、`small` `0 mm`、`none` `0 mm`）与 `10..100%` 缩放比例（按 `(paperMm - 2 * marginMm) * (96 / 25.4) / (downscalePercent / 100)` 换算真实版心 CSS 像素）。
   - `computeFitScale` 仅用于窄屏／窄窗下的展示缩放（`transform: scale(...)`），永不改写内部版心测量宽度；`computePageGuideOffsets` 计算近似分页参考线 Y 偏移（明确标注为纸面高度参考线，非 Chromium 精确行断点）。
-- **结构化分页降级报告 [src/view/printPagination.ts](../../src/view/printPagination.ts)、[src/view/staticExport.ts](../../src/view/staticExport.ts)**：
-  - 保持 [src/export/contract.ts](../../src/export/contract.ts)（`ExportApiV1`）100% 冻结不变。
-  - `finalizePrintPagination` 返回 `PrintPaginationReport`（`totalLayouts`、`unfloated`、`stacked`、`breakable`、`kept`），将真正触发降级的 `unfloat-flow`（含级联失去伴随正文的次级浮动）与 `stack-columns` 与同样带 `.vml-print-flow` 类的普通非浮动 `flow-text` 严格区分。
-  - `staticExport.ts` 新增内部入口 `renderPrintPreviewStaticExport(app, request, onPagination)`（及 `PrintStaticExportOptions.onPagination`），仅在句柄未中止且分页完成后回传报告。
-- **跨端只读预览弹窗与命令 [src/view/printPreviewModal.ts](../../src/view/printPreviewModal.ts)、[src/commands/register.ts](../../src/commands/register.ts)、[src/view/messages.ts](../../src/view/messages.ts)、[styles.css](../../styles.css)**：
-  - 注册跨桌面／移动端命令 `preview-print-layout`（`"Preview print layout"` / `"预览纸面排版"`，无默认快捷键，零 Node／Electron 导入），卸载插件时经 `plugin.register(...)` 自动关闭弹窗并释放句柄。
-  - 打开前同步冻结活动 `MarkdownView` 快照（编辑态读 `editor.getValue()`，阅读态读 `getViewData()`，含 `cssclasses` 与 RTL），绝不改写笔记；全部控件仅用 `createDiv`/`createEl`/`createSpan` 与 `setCssProps` 构建（零 `innerHTML`、零 `element.style`）。
-  - 每次切换纸张／方向／边距／缩放均立即 `dispose()` 前一次 `StaticExportHandle` 并从头执行 `mode: "paged"` 渲染（避免 `unfloat-flow`/`stack-columns` DOM 变更跨预设残留），配合单调代次计数器丢弃过期异步回调；测量期间施加 `.vml-print-preview--measuring`（`transform: none`）确保 `getBoundingClientRect()` 始终按 1:1 真实版心像素测量，完成后再通过 `ResizeObserver` 更新外层展示缩放。
-  - 降级汇总条位于测量纸面之外，提供无降级徽章或可点击跳转高亮按钮（滚动定位并短暂描边高亮对应降级块）。
-  - `styles.css` 在 `.vml-print-preview__sheet` 下镜像 `@media print` 视觉规则（`--font-print` 字体栈、去布局边框与内边距、`.vml-print-flow` 清除浮动、媒体透明底），并以 `calc(var(--vml-preview-page-height, 1000px) * 0.82)` 替代 `82vh`，彻底避免弹窗视口高度扭曲模拟纸面单页限高。
+- **PNG 导出配置与桌面另存为 [src/export/pngSettings.ts](../../src/export/pngSettings.ts)、[src/desktop/electronCapture.ts](../../src/desktop/electronCapture.ts)、[src/desktop/capturePng.ts](../../src/desktop/capturePng.ts)、[src/desktop/pngTiles.ts](../../src/desktop/pngTiles.ts)、[src/commands/exportPng.ts](../../src/commands/exportPng.ts)**：
+  - 支持 `320..1600 px` 排版宽度（`640` / `800` / `1080` 快捷预设，预览宽度受当前窗口宽度约束）、`0` / `16` / `32` / `48 px` 留白与保存目标切换（桌面系统「选择保存位置…」另存为对话框 `"dialog"` 或「库内附件目录」`"vault"`），其中另存为路径支持防冲突多片外部文件写入；修复非整数 DPI 下底端回退滚停对齐与尾端截断。
+- **结构化分页降级报告与网页嵌入导出 [src/view/printPagination.ts](../../src/view/printPagination.ts)、[src/export/contract.ts](../../src/export/contract.ts)、[src/view/staticExport.ts](../../src/view/staticExport.ts)、[src/view/webEmbed.ts](../../src/view/webEmbed.ts)**：
+  - [src/export/contract.ts](../../src/export/contract.ts) 为 `StaticExportRequest` 新增可选 `renderWebEmbeds?: boolean`。PDF（及默认关闭时）渲染离线安全的 `.vml-web-card` 可点击链接卡片；PNG 预览与桌面 PNG 导出启用 `renderWebEmbeds: true`，经 `promoteLazyWebFrames` 与 `createWebFrameTracker` 限时等待 `<iframe>` 加载，并配合 `electronCapture.ts` 逐片 OOPIF 预热截图。
+  - `finalizePrintPagination` 返回 `PrintPaginationReport`（`totalLayouts`、`unfloated`、`stacked`、`breakable`、`kept`），将真正触发降级的 `unfloat-flow`（含级联失去伴随正文的次级浮动）与 `stack-columns` 与同样带 `.vml-print-flow` 类的普通非浮动 `flow-text` 严格区分；经 `renderPrintPreviewStaticExport(app, request, onPagination)` 回传弹窗。
+- **统一只读导出预览弹窗与菜单命令 [src/view/printPreviewModal.ts](../../src/view/printPreviewModal.ts)、[src/commands/register.ts](../../src/commands/register.ts)、[src/view/messages.ts](../../src/view/messages.ts)、[styles.css](../../styles.css)**：
+  - 统一「导出预览…」入口：跨端命令 `preview-print-layout`（`"Preview print layout"` / `"预览纸面排版"`，无默认快捷键）与笔记 `file-menu`「导出预览…」（始终预览整篇笔记）；桌面端 `export-as-png`（`"Export as PNG"` / `"导出为 PNG"`）与编辑器选区菜单「将选区导出为 PNG…」直接进入 **PNG** 标签页（无默认快捷键），移动端仅显示 **PDF** 标签页（零 Node／Electron 导入）；卸载插件时经 `plugin.register(...)` 自动关闭弹窗并释放句柄。
+  - **PDF** 标签页采用浅色纸面样式渲染分页预览，支持一键触发 Obsidian 原生 PDF 导出（`workspace:export-pdf`）并附带参数匹配提示；**PNG** 标签页实时预览连续排版效果、预估像素尺寸与多分片参考线，一键直接导出 PNG。
+  - 打开前同步冻结活动 `MarkdownView` 快照（编辑态读 `editor.getValue()`，阅读态读 `getViewData()`，含 `cssclasses` 与 RTL），零笔记改写；切换标签／参数均立即 `dispose()` 旧句柄并配合代次守卫从头重渲；测量期间移除缩放变换（`.vml-print-preview--measuring`）确保 `getBoundingClientRect()` 按 1:1 真实版心像素测量。
+  - 降级汇总条位于测量纸面之外，提供可点击跳转高亮按钮（滚动定位并短暂描边高亮对应降级块）；`.vml-print-preview__sheet` 以 `calc(var(--vml-preview-page-height, 1000px) * 0.82)` 替代 `82vh`。
+- **PR 审阅回归修复（`5f6d4c4`）**：
+  - **代码围栏选区重开**：[src/markdown/lineContext.ts](../../src/markdown/lineContext.ts) 新增 `resumeCodeFence`，[src/export/sourcePlan.ts](../../src/export/sourcePlan.ts) 在选区起始于围栏代码内部时重开安全围栏并将 `leadingContext` 置为 `"text"`，既不拷入未选代码或宿主列表前缀，也避免后续正文被困在未闭合代码块中。
+  - **Markdown 渲染阶段统一超时**：[src/view/staticExport.ts](../../src/view/staticExport.ts) 新增 `renderBeforeDeadline`，确保 `timeoutMs` 覆盖 `MarkdownRenderer.render(...)` 自身阻塞并在超时后立即中断清理。
+  - **多图比例行交互与边界对齐**：[src/layout/rowGeometry.ts](../../src/layout/rowGeometry.ts) 的 `resizeProportionedPair` 在列宽已窄于 `MIN_COLUMN_WIDTH` 时以起始列宽为上限避免拖动跳变；[src/view/interactions.ts](../../src/view/interactions.ts) 在无保存行高的 `.vml-row--proportioned` 行同样启用比例列宽拖动，行高手柄从实际绘制高度起拖并支持超过 `900px` 的自动行高预览与超限回退。
+  - **块操作、RTL 交换与查看器联动**：[src/layout/edits.ts](../../src/layout/edits.ts) 保留 V2 自定义 `kind`、拒绝将带自定义 `kind` 的文字块合并升级为 V3 媒体，并拒绝拆出含顶格 `+++` 的文字栏；[src/layout/geometry.ts](../../src/layout/geometry.ts) 与 [src/view/blockDrag.ts](../../src/view/blockDrag.ts) 补齐 RTL 对侧拖动交换判定；[src/view/mediaViewer.ts](../../src/view/mediaViewer.ts) 接入附件原位刷新跟踪并在复制时使用实时刷新后的图片源；[src/view/interactions.ts](../../src/view/interactions.ts) 在 `vml-pointer-tracking` 期间屏蔽 `Ctrl/Cmd+C` 嵌入复制误触发。
 
 ### 9.2 验证状态与未复测范围
 
-- **自动化验证**：新增 [tests/paperPresets.test.ts](../../tests/paperPresets.test.ts) 与 [tests/printPreviewModal.test.ts](../../tests/printPreviewModal.test.ts)，连同全量 `npm run check && npm run build` 校验类型、官方 ESLint 规则与全部单元测试通过。
-- **未复测范围**：尚未在 Obsidian 桌面测试库（`vml-test-vault`）及移动端真机中做可视化弹窗交互验收（本分支为独立开发工作树，待集成阶段统一做真机目视验收）。
+- **自动化检查**：`npm run check`（`tsc -p .` 0 错误、`eslint .` 在全部源码零错误零警告、`node --test` **787 / 787** 项测试通过，含新增与扩充的 [tests/paperPresets.test.ts](../../tests/paperPresets.test.ts)、[tests/printPreviewModal.test.ts](../../tests/printPreviewModal.test.ts)、[tests/exportSource.test.ts](../../tests/exportSource.test.ts)、[tests/staticExport.test.ts](../../tests/staticExport.test.ts)、[tests/rowGeometry.test.ts](../../tests/rowGeometry.test.ts)、[tests/interactionsSizing.test.ts](../../tests/interactionsSizing.test.ts)、[tests/mediaRefresh.test.ts](../../tests/mediaRefresh.test.ts)、[tests/imageCopy.test.ts](../../tests/imageCopy.test.ts)、[tests/swapAndMerge.test.ts](../../tests/swapAndMerge.test.ts)、[tests/detachText.test.ts](../../tests/detachText.test.ts)）与 `npm run build`（生产 `main.js` 零静态 Electron／Node 导入）通过。
+- **桌面真机验收（Windows 11／Obsidian 1.15.1／`vml-test-vault`／默认主题）**：已完成 Phase 1–3 统一 PDF／PNG 导出预览弹窗、桌面另存为、非整数 DPI 多片拼接、弹出窗截图、网页嵌入与视频首帧、附件原位编辑刷新、图片与嵌入复制、图文位置交换、文图直接合并与文字栏拆出等实机场景验收，开发控制台 `dev:errors` 为空。
+- **未复测范围**：移动端真机（Android / iOS / iPadOS）运行时、macOS / Linux 桌面截图、第三方 Better Export PDF 二进制端到端联动，以及第三方 Obsidian 主题（如 Maple、Blue Topaz）下的真机视觉复测。

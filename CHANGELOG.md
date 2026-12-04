@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Unify multi-item row geometry across Live Preview, Reading View, and exports using proportional media frames (`rowGeometry.ts`), filling available width cleanly when row height is unset and aligning row-height, column-divider, and frame-resize handles to painted dimensions (including unheighted proportioned rows, narrow pre-existing columns, and rows taller than 900px).
+- Overhaul PDF export and pagination: add a Callout-only fast path, preserve host headings, `.metadata-container`, and Better Export PDF `span.blockid` anchors, classify layouts across current and 600px narrow reference widths (`unfloat-flow` with skip recalculation, `stack-columns` keeping media width and captions, `break-rows`, `keep-together`), and wrap lists item-by-item beside floats in print output.
+- Add the shared static export core (`plugin.api.exportV1`), unified **Export preview…** modal (with **PDF** paper/margin/scale parity, downgrade jump pills, and one-click native PDF handoff, plus desktop **PNG** live preview, Save-As dialog or vault saving, multi-part splitting, fractional-DPI scroll clamping fixes, live web embeds, clean video first frames, and clipped code-fence selection reopening).
+- Live-refresh layout media, Callout images, and the image viewer when vault image or video attachments are modified in place across split panes and pop-out windows.
+- Add **Copy image** and **Copy embed** to layout item menus, `Ctrl/Cmd+C` on focused items, and copy button / `Ctrl/Cmd+C` in the image viewer (handling EXIF orientation, `app://` local files, and remote images without CORS blocking).
+- Add **Swap media and text** (menu and drag-to-swap, with RTL support), direct merging between text boxes and media blocks (via drag-and-drop or **Merge with the next layout**), and **Detach text to block** (via menu or dragging the text column grip to any paragraph gap), plus whole-block drag feedback polish.
+
 ## 1.2.0 - 2026-11-27
 
 - Arrange PDF++ rectangle selections alongside other media. Resize them, adjust column widths, float the layout, and add captions. In Live Preview, right-click a standalone selection to wrap it or drag it into an existing layout. Requires [PDF++](https://github.com/RyotaUshio/obsidian-pdf-plus) ([#50](https://github.com/Yi-luo-hua/obsidian-adjustable-media/issues/50), [#55](https://github.com/Yi-luo-hua/obsidian-adjustable-media/pull/55)).
