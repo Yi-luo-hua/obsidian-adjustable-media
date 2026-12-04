@@ -285,12 +285,34 @@ function setUpItem(root: HTMLElement, itemEl: HTMLElement, position: ItemPositio
       return;
     }
     if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "c") {
+      if (event.repeat) {
+        return;
+      }
+      const body = itemEl.ownerDocument?.body;
+      if (
+        root.hasClass("vml-layout--dragging")
+        || root.hasClass("vml-layout--resizing")
+        || (typeof body?.hasClass === "function" && body.hasClass("vml-is-dragging"))
+      ) {
+        return;
+      }
+      const target = eventElement(event);
+      if (
+        target?.closest("input, textarea, select, iframe, .vml-text-editor, [contenteditable]:not([contenteditable='false'])")
+        || (target as HTMLElement | null)?.isContentEditable === true
+      ) {
+        return;
+      }
       if (itemEl.ownerDocument?.getSelection?.()?.isCollapsed === false) {
+        return;
+      }
+      const currentItem = context.model.rows[position.row]?.items[position.index];
+      if (!currentItem) {
         return;
       }
       event.preventDefault();
       event.stopPropagation();
-      void copyEmbedText(item, itemEl.ownerDocument?.defaultView ?? undefined);
+      void copyEmbedText(currentItem, itemEl.ownerDocument?.defaultView ?? undefined);
     }
   });
 

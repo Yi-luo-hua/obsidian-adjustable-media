@@ -15,13 +15,47 @@ interface ImageCopyModule {
   copyEmbedText(item: model.LayoutItem, win?: unknown): Promise<boolean>;
   copyImageBitmap(app: unknown, source: CopyImageSource, win?: unknown): Promise<boolean>;
   detectImageMime(bytes: Uint8Array): string | null;
+  hasNonNormalExifOrientation(bytes: Uint8Array): boolean;
 }
 
 const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01, 0x02, 0x03]);
 const JPEG_BYTES = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
+const BMP_BYTES = new Uint8Array([0x42, 0x4d, 0x36, 0x00, 0x00, 0x00, 0x00, 0x00]);
 const WEBP_BYTES = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x12, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50]);
 const SVG_BYTES = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="24"></svg>');
 const CANVAS_PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xca, 0xfe]);
+
+function makeExifJpeg(orientation: number, endian: "MM" | "II", prependXmp = false): Uint8Array {
+  const little = endian === "II";
+  const u16 = (v: number): number[] => (little ? [v & 0xff, (v >> 8) & 0xff] : [(v >> 8) & 0xff, v & 0xff]);
+  const u32 = (v: number): number[] => (little
+    ? [v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >>> 24) & 0xff]
+    : [(v >>> 24) & 0xff, (v >> 16) & 0xff, (v >> 8) & 0xff, v & 0xff]);
+
+  const tiff = [
+    ...(little ? [0x49, 0x49] : [0x4d, 0x4d]),
+    ...u16(0x002a),
+    ...u32(8),
+    ...u16(1), // 1 IFD0 entry
+    ...u16(0x0112), // Orientation tag
+    ...u16(3), // SHORT
+    ...u32(1), // count 1
+    ...u16(orientation),
+    0x00,
+    0x00,
+    ...u32(0), // next IFD
+  ];
+  const app1Payload = [0x45, 0x78, 0x69, 0x66, 0x00, 0x00, ...tiff];
+  const app1Len = app1Payload.length + 2;
+  const xmpPayload = [0x68, 0x74, 0x74, 0x70, 0x3a, 0x2f, 0x2f, 0x78, 0x6d, 0x70, 0x00];
+  const xmpSegment = prependXmp ? [0xff, 0xe1, ((xmpPayload.length + 2) >> 8) & 0xff, (xmpPayload.length + 2) & 0xff, ...xmpPayload] : [];
+  return new Uint8Array([
+    0xff, 0xd8,
+    ...xmpSegment,
+    0xff, 0xe1, (app1Len >> 8) & 0xff, app1Len & 0xff, ...app1Payload,
+    0xff, 0xda, 0x00, 0x02, 0xff, 0xd9,
+  ]);
+}
 
 function toBase64(bytes: Uint8Array): string {
   return btoa(String.fromCharCode(...bytes));
@@ -39,12 +73,16 @@ function createFakeCanvasDoc(options: {
   onDraw?: (source: unknown, w: number, h: number) => void;
   imageSize?: { width: number; height: number };
   imageFails?: boolean;
+  imageNeverLoads?: boolean;
+  requireAnonymousCorsForAppUrls?: boolean;
 } = {}) {
   const blobBytes = options.blobBytes === undefined ? CANVAS_PNG_BYTES : options.blobBytes;
   const drawn: Array<{ source: unknown; width: number; height: number }> = [];
+  const createdImages: Array<{ src: string; crossOrigin: string | null }> = [];
   const doc = {
     createElement(tag: string) {
       if (tag === "canvas") {
+        let tainted = Boolean(options.toBlobThrows);
         return {
           width: 0,
           height: 0,
@@ -53,13 +91,20 @@ function createFakeCanvasDoc(options: {
             return {
               drawImage(source: unknown, _x: number, _y: number, width: number, height: number) {
                 drawn.push({ source, width, height });
+                const rec = source as { tainted?: boolean; src?: string; crossOrigin?: string | null };
+                if (rec?.tainted) {
+                  tainted = true;
+                }
+                if (options.requireAnonymousCorsForAppUrls && typeof rec?.src === "string" && rec.src.startsWith("app://") && rec.crossOrigin !== "anonymous") {
+                  tainted = true;
+                }
                 options.onDraw?.(source, width, height);
               },
             };
           },
           toBlob(callback: (blob: Blob | null) => void, mime?: string) {
-            if (options.toBlobThrows) {
-              throw new Error("Tainted canvas");
+            if (tainted) {
+              throw new Error("SecurityError: Tainted canvases may not be exported");
             }
             if (!blobBytes) {
               callback(null);
@@ -68,8 +113,8 @@ function createFakeCanvasDoc(options: {
             callback(new Blob([toArrayBuffer(blobBytes)], { type: mime ?? "image/png" }));
           },
           toDataURL() {
-            if (options.toBlobThrows || !blobBytes) {
-              throw new Error("No data URL");
+            if (tainted || !blobBytes) {
+              throw new Error("SecurityError: Tainted canvases may not be exported");
             }
             return `data:image/png;base64,${toBase64(blobBytes)}`;
           },
@@ -79,6 +124,7 @@ function createFakeCanvasDoc(options: {
         const img = {
           tagName: "IMG",
           complete: false,
+          crossOrigin: null as string | null,
           naturalWidth: options.imageSize?.width ?? 40,
           naturalHeight: options.imageSize?.height ?? 30,
           width: options.imageSize?.width ?? 40,
@@ -91,6 +137,10 @@ function createFakeCanvasDoc(options: {
           },
           set src(value: string) {
             this._src = value;
+            createdImages.push({ src: value, crossOrigin: this.crossOrigin });
+            if (options.imageNeverLoads) {
+              return;
+            }
             queueMicrotask(() => {
               if (options.imageFails) {
                 this.onerror?.();
@@ -106,7 +156,7 @@ function createFakeCanvasDoc(options: {
       throw new Error(`Unexpected element tag: ${tag}`);
     },
   };
-  return { doc, drawn };
+  return { doc, drawn, createdImages };
 }
 
 async function loadImageCopy(options: {
@@ -136,6 +186,9 @@ async function loadImageCopy(options: {
       atob,
       Uint8Array,
       ArrayBuffer,
+      setTimeout,
+      clearTimeout,
+      AbortController,
     },
   );
   return { mod, notices };
@@ -171,13 +224,30 @@ test("detectImageMime identifies common image headers and SVG payloads", async (
     mod.detectImageMime(new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode('<?xml version="1.0"?><svg></svg>')])),
     "image/svg+xml",
   );
+  assert.equal(
+    mod.detectImageMime(new TextEncoder().encode('<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd"><svg></svg>')),
+    "image/svg+xml",
+  );
   assert.equal(mod.detectImageMime(new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61])), "image/gif");
-  assert.equal(mod.detectImageMime(new Uint8Array([0x42, 0x4d, 0x00, 0x00])), "image/bmp");
+  assert.equal(mod.detectImageMime(BMP_BYTES), "image/bmp");
   assert.equal(
     mod.detectImageMime(new Uint8Array([0x00, 0x00, 0x00, 0x1c, 0x66, 0x74, 0x79, 0x70, 0x61, 0x76, 0x69, 0x66])),
     "image/avif",
   );
   assert.equal(mod.detectImageMime(new Uint8Array([0x01, 0x02, 0x03])), null);
+});
+
+test("hasNonNormalExifOrientation detects rotated MM/II EXIF JPEGs and ignores normal or truncated data", async () => {
+  const { mod } = await loadImageCopy({ isDesktopApp: true });
+  assert.equal(mod.hasNonNormalExifOrientation(makeExifJpeg(6, "MM")), true);
+  assert.equal(mod.hasNonNormalExifOrientation(makeExifJpeg(8, "II")), true);
+  assert.equal(mod.hasNonNormalExifOrientation(makeExifJpeg(6, "MM", true)), true);
+  assert.equal(mod.hasNonNormalExifOrientation(makeExifJpeg(1, "MM")), false);
+  assert.equal(mod.hasNonNormalExifOrientation(makeExifJpeg(1, "II")), false);
+  assert.equal(mod.hasNonNormalExifOrientation(JPEG_BYTES), false);
+  assert.equal(mod.hasNonNormalExifOrientation(PNG_BYTES), false);
+  // Truncated APP1 must never throw
+  assert.equal(mod.hasNonNormalExifOrientation(new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0x00, 0x10, 0x45, 0x78])), false);
 });
 
 test("desktop vault PNG writes directly via Electron nativeImage.createFromBuffer with win.Buffer", async () => {
@@ -251,10 +321,109 @@ test("desktop vault JPEG falls back to nativeImage.createFromDataURL when win.Bu
   assert.deepEqual(notices, ["copiedImage"]);
 });
 
-test("desktop vault WebP falls back to drawing loaded imgEl onto offscreen canvas when nativeImage is empty", async () => {
+test("desktop EXIF-rotated JPEG routes through browser decode/canvas PNG while Orientation=1 stays direct nativeImage", async () => {
+  const { mod, notices } = await loadImageCopy({ isDesktopApp: true });
+  const { doc, drawn } = createFakeCanvasDoc();
+  const rawCalls: Uint8Array[] = [];
+  const writtenImages: Array<{ bytes: number[] }> = [];
+  const rotatedJpeg = makeExifJpeg(6, "MM");
+  const normalJpeg = makeExifJpeg(1, "II");
+  let bitmapClosed = false;
+  const fakeBitmap = {
+    width: 100,
+    height: 200,
+    close() {
+      bitmapClosed = true;
+    },
+  };
+  const electron = {
+    clipboard: {
+      writeImage(img: { bytes: number[] }) {
+        writtenImages.push(img);
+      },
+    },
+    nativeImage: {
+      createFromBuffer(buf: Uint8Array) {
+        rawCalls.push(new Uint8Array(buf));
+        return { bytes: Array.from(buf), isEmpty: () => false };
+      },
+    },
+  };
+  const win = {
+    document: doc,
+    require: (id: string) => (id === "electron" ? electron : null),
+    Buffer: { from: (input: Uint8Array) => new Uint8Array(input) },
+    createImageBitmap: async () => fakeBitmap,
+  };
+
+  // Orientation=6: must NOT pass raw JPEG directly to nativeImage; must decode via createImageBitmap -> canvas PNG
+  const rotatedOk = await mod.copyImageBitmap(
+    { vault: { readBinary: async () => toArrayBuffer(rotatedJpeg) } },
+    { file: { path: "portrait.jpg", extension: "jpg" } as never, url: "app://hash/portrait.jpg" },
+    win,
+  );
+  assert.equal(rotatedOk, true);
+  assert.equal(bitmapClosed, true);
+  assert.equal(drawn.length, 1);
+  assert.equal(drawn[0]?.source, fakeBitmap);
+  assert.equal(rawCalls.length, 1);
+  assert.deepEqual(Array.from(rawCalls[0] ?? []), Array.from(CANVAS_PNG_BYTES));
+  assert.deepEqual(writtenImages[0]?.bytes, Array.from(CANVAS_PNG_BYTES));
+
+  // Orientation=1: uses direct nativeImage.createFromBuffer without canvas decode
+  const normalOk = await mod.copyImageBitmap(
+    { vault: { readBinary: async () => toArrayBuffer(normalJpeg) } },
+    { file: { path: "landscape.jpg", extension: "jpg" } as never, url: "app://hash/landscape.jpg" },
+    win,
+  );
+  assert.equal(normalOk, true);
+  assert.equal(drawn.length, 1);
+  assert.deepEqual(writtenImages[1]?.bytes, Array.from(normalJpeg));
+  assert.deepEqual(notices, ["copiedImage", "copiedImage"]);
+});
+
+test("desktop BMP skips wasted nativeImage/dataURL round-trip and converts via canvas PNG", async () => {
+  const { mod, notices } = await loadImageCopy({ isDesktopApp: true });
+  const { doc } = createFakeCanvasDoc();
+  let dataUrlCalled = false;
+  const nativeCalls: number[][] = [];
+  const electron = {
+    clipboard: { writeImage() {} },
+    nativeImage: {
+      createFromBuffer(buf: Uint8Array) {
+        nativeCalls.push(Array.from(buf));
+        return { isEmpty: () => false };
+      },
+      createFromDataURL() {
+        dataUrlCalled = true;
+        return { isEmpty: () => true };
+      },
+    },
+  };
+  const win = {
+    document: doc,
+    require: (id: string) => (id === "electron" ? electron : null),
+    Buffer: { from: (input: Uint8Array) => new Uint8Array(input) },
+    createImageBitmap: async () => ({ width: 20, height: 20, close() {} }),
+  };
+
+  const ok = await mod.copyImageBitmap(
+    { vault: { readBinary: async () => toArrayBuffer(BMP_BYTES) } },
+    { file: { path: "icon.bmp", extension: "bmp" } as never, url: "app://hash/icon.bmp" },
+    win,
+  );
+  assert.equal(ok, true);
+  assert.equal(dataUrlCalled, false);
+  // Only called once — with the converted PNG bytes, never raw BMP bytes
+  assert.deepEqual(nativeCalls, [Array.from(CANVAS_PNG_BYTES)]);
+  assert.deepEqual(notices, ["copiedImage"]);
+});
+
+test("desktop vault WebP decodes from rawBytes before touching a tainted rendered imgEl", async () => {
   const { mod, notices } = await loadImageCopy({ isDesktopApp: true });
   const { doc, drawn } = createFakeCanvasDoc();
   const writtenImages: Array<{ bytes: number[] }> = [];
+  const fakeBitmap = { width: 320, height: 180, close() {} };
   const electron = {
     clipboard: {
       writeImage(img: { bytes: number[] }) {
@@ -272,17 +441,17 @@ test("desktop vault WebP falls back to drawing loaded imgEl onto offscreen canva
     document: doc,
     require: (id: string) => (id === "electron" ? electron : null),
     Buffer: { from: (input: Uint8Array) => new Uint8Array(input) },
+    createImageBitmap: async () => fakeBitmap,
   };
-  const imgEl = { complete: true, naturalWidth: 320, naturalHeight: 180 };
+  // Rendered vault <img> from app://<vault-hash>/... has no crossOrigin and would taint canvas.
+  const taintedImgEl = { complete: true, naturalWidth: 320, naturalHeight: 180, tainted: true };
   const file = { path: "pic.webp", extension: "webp" };
   const app = { vault: { readBinary: async () => toArrayBuffer(WEBP_BYTES) } };
 
-  const ok = await mod.copyImageBitmap(app, { file: file as never, url: "app://vault/pic.webp", imgEl: imgEl as never }, win);
+  const ok = await mod.copyImageBitmap(app, { file: file as never, url: "app://vault-hash/pic.webp", imgEl: taintedImgEl as never }, win);
   assert.equal(ok, true);
   assert.equal(drawn.length, 1);
-  assert.equal(drawn[0]?.source, imgEl);
-  assert.equal(drawn[0]?.width, 320);
-  assert.equal(drawn[0]?.height, 180);
+  assert.equal(drawn[0]?.source, fakeBitmap);
   assert.deepEqual(writtenImages[0]?.bytes, Array.from(CANVAS_PNG_BYTES));
   assert.deepEqual(notices, ["copiedImage"]);
 });
@@ -391,9 +560,8 @@ test("desktop remote https image uses requestUrl to bypass CORS taint and conver
   assert.deepEqual(notices, ["copiedImage"]);
 });
 
-test("desktop out-of-vault resource URL exports PNG via same-origin canvas", async () => {
+test("desktop out-of-vault app://<hash> URL bypasses tainted imgEl via win.fetch and crossOrigin='anonymous' fallback", async () => {
   const { mod, notices } = await loadImageCopy({ isDesktopApp: true });
-  const { doc, drawn } = createFakeCanvasDoc();
   const writtenImages: Array<{ bytes: number[] }> = [];
   const electron = {
     clipboard: {
@@ -407,23 +575,96 @@ test("desktop out-of-vault resource URL exports PNG via same-origin canvas", asy
       },
     },
   };
-  const win = {
+  const taintedImgEl = { complete: true, naturalWidth: 200, naturalHeight: 100, src: "app://a1b2c3/C:/photos/local.png", tainted: true };
+
+  // Path A: win.fetch reads raw bytes cleanly without touching tainted imgEl
+  const fetchedUrls: string[] = [];
+  const winWithFetch = {
+    require: (id: string) => (id === "electron" ? electron : null),
+    Buffer: { from: (input: Uint8Array) => new Uint8Array(input) },
+    fetch: async (url: string) => {
+      fetchedUrls.push(url);
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: (k: string) => (k.toLowerCase() === "content-type" ? "image/png" : null) },
+        arrayBuffer: async () => toArrayBuffer(PNG_BYTES),
+      };
+    },
+  };
+  const fetchOk = await mod.copyImageBitmap(
+    { vault: {} },
+    { file: null, url: "app://a1b2c3/C:/photos/local.png", imgEl: taintedImgEl as never },
+    winWithFetch,
+  );
+  assert.equal(fetchOk, true);
+  assert.deepEqual(fetchedUrls, ["app://a1b2c3/C:/photos/local.png"]);
+  assert.deepEqual(writtenImages[0]?.bytes, Array.from(PNG_BYTES));
+
+  // Path B: without win.fetch, loadImage sets crossOrigin="anonymous" before src so canvas export stays untainted
+  const { doc, createdImages } = createFakeCanvasDoc({ requireAnonymousCorsForAppUrls: true });
+  const winWithoutFetch = {
     document: doc,
     require: (id: string) => (id === "electron" ? electron : null),
     Buffer: { from: (input: Uint8Array) => new Uint8Array(input) },
   };
-  const imgEl = { complete: true, naturalWidth: 200, naturalHeight: 100 };
-
-  const ok = await mod.copyImageBitmap(
+  const corsOk = await mod.copyImageBitmap(
     { vault: {} },
-    { file: null, url: "app://local/C:/photos/local.png", imgEl: imgEl as never },
-    win,
+    { file: null, url: "app://a1b2c3/C:/photos/local.png", imgEl: taintedImgEl as never },
+    winWithoutFetch,
   );
-  assert.equal(ok, true);
-  assert.equal(drawn.length, 1);
-  assert.equal(drawn[0]?.source, imgEl);
-  assert.deepEqual(writtenImages[0]?.bytes, Array.from(CANVAS_PNG_BYTES));
-  assert.deepEqual(notices, ["copiedImage"]);
+  assert.equal(corsOk, true);
+  assert.equal(createdImages.length, 1);
+  assert.equal(createdImages[0]?.crossOrigin, "anonymous");
+  assert.deepEqual(writtenImages[1]?.bytes, Array.from(CANVAS_PNG_BYTES));
+  assert.deepEqual(notices, ["copiedImage", "copiedImage"]);
+});
+
+test("remote requestUrl enforces 2xx status and bounded timeout without hanging or unhandled rejections", async () => {
+  // Non-2xx status (e.g. 304) fails cleanly
+  const non2xx = await loadImageCopy({
+    isDesktopApp: true,
+    requestUrl: async () => ({ status: 304, headers: {}, arrayBuffer: toArrayBuffer(PNG_BYTES) }),
+  });
+  const desktopWin = {
+    require: () => ({
+      clipboard: { writeImage() {} },
+      nativeImage: { createFromBuffer: () => ({ isEmpty: () => false }) },
+    }),
+  };
+  assert.equal(
+    await non2xx.mod.copyImageBitmap({ vault: {} }, { file: null, url: "https://example.com/cached.png" }, desktopWin),
+    false,
+  );
+  assert.deepEqual(non2xx.notices, ["copyImageFailed"]);
+
+  // Hung requestUrl triggers timeout via win.setTimeout and fails cleanly
+  let rejectHung!: (err: Error) => void;
+  const hung = await loadImageCopy({
+    isDesktopApp: true,
+    requestUrl: () => new Promise((_resolve, reject) => {
+      rejectHung = reject;
+    }),
+  });
+  const scheduled: Array<() => void> = [];
+  const timeoutWin = {
+    require: () => ({
+      clipboard: { writeImage() {} },
+      nativeImage: { createFromBuffer: () => ({ isEmpty: () => false }) },
+    }),
+    setTimeout(fn: () => void) {
+      scheduled.push(fn);
+      return scheduled.length;
+    },
+    clearTimeout() {},
+  };
+  const task = hung.mod.copyImageBitmap({ vault: {} }, { file: null, url: "https://example.com/slow.png" }, timeoutWin);
+  assert.equal(scheduled.length, 1);
+  scheduled[0]?.();
+  assert.equal(await task, false);
+  // Late rejection after timeout must NOT cause unhandledrejection
+  rejectHung(new Error("late network error"));
+  assert.deepEqual(hung.notices, ["copyImageFailed"]);
 });
 
 test("mobile fallback passes Promise<Blob> synchronously to ClipboardItem before async read resolves", async () => {
@@ -666,6 +907,7 @@ class MockDomNode {
   naturalWidth = 100;
   naturalHeight = 80;
   parentElement: MockDomNode | null = null;
+  isContentEditable = false;
   readonly tagName: string;
   readonly ownerDocument: MockDomDocument;
 
@@ -761,12 +1003,25 @@ class MockDomNode {
     return { prevented, stopped };
   }
 
+  private matchesSingle(part: string): boolean {
+    const trimmed = part.trim();
+    if (!trimmed) return false;
+    if (trimmed.startsWith(".")) {
+      return this.classes.has(trimmed.slice(1));
+    }
+    if (trimmed === "[contenteditable]:not([contenteditable='false'])") {
+      return this.attrs.has("contenteditable") && this.attrs.get("contenteditable") !== "false";
+    }
+    return this.tagName === trimmed.toUpperCase();
+  }
+
   closest(selector: string): MockDomNode | null {
-    const cls = selector.startsWith(".") ? selector.slice(1) : selector;
-    if (this.classes.has(cls)) return this;
+    const parts = selector.split(",");
+    const matches = (node: MockDomNode): boolean => parts.some((part) => node.matchesSingle(part));
+    if (matches(this)) return this;
     let cur: MockDomNode | null = this.parentElement;
     while (cur) {
-      if (cur.classes.has(cls)) return cur;
+      if (matches(cur)) return cur;
       cur = cur.parentElement;
     }
     return null;
@@ -793,6 +1048,10 @@ class MockDomNode {
 class MockDomDocument {
   selection: { isCollapsed: boolean } | null = { isCollapsed: true };
   readonly defaultView: Record<string, unknown> = { label: "mock-win" };
+  readonly body: MockDomNode;
+  constructor() {
+    this.body = new MockDomNode(this, "body");
+  }
   getSelection() {
     return this.selection;
   }
@@ -1042,6 +1301,45 @@ test("interactions menu exposes vml-copy before vml-move/file-menu, and Ctrl/Cmd
   assert.equal(shiftRes.prevented, false);
   assert.equal(copiedEmbeds.length, 4);
 
+  // 5b. Key repeat must NOT intercept
+  const repeatRes = imgItemEl.dispatch("keydown", { key: "c", ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, repeat: true });
+  assert.equal(repeatRes.prevented, false);
+  assert.equal(copiedEmbeds.length, 4);
+
+  // 5c. Active drag/resize states must NOT intercept
+  root.addClass("vml-layout--dragging");
+  assert.equal(imgItemEl.dispatch("keydown", { key: "c", ctrlKey: true }).prevented, false);
+  root.removeClass("vml-layout--dragging");
+
+  root.addClass("vml-layout--resizing");
+  assert.equal(imgItemEl.dispatch("keydown", { key: "c", ctrlKey: true }).prevented, false);
+  root.removeClass("vml-layout--resizing");
+
+  doc.body.addClass("vml-is-dragging");
+  assert.equal(imgItemEl.dispatch("keydown", { key: "c", ctrlKey: true }).prevented, false);
+  doc.body.removeClass("vml-is-dragging");
+  assert.equal(copiedEmbeds.length, 4);
+
+  // 5d. Editable targets and iframes inside .vml-item must NOT be hijacked even when document selection is collapsed
+  const inputTarget = imgItemEl.createEl("input");
+  const textareaTarget = imgItemEl.createEl("textarea");
+  const iframeTarget = imgItemEl.createEl("iframe");
+  const ceDiv = imgItemEl.createDiv({ attr: { contenteditable: "true" } });
+  const ceChild = ceDiv.createDiv();
+  const isCeTarget = imgItemEl.createDiv();
+  isCeTarget.isContentEditable = true;
+  for (const target of [inputTarget, textareaTarget, iframeTarget, ceChild, isCeTarget]) {
+    const res = imgItemEl.dispatch("keydown", { key: "c", ctrlKey: true, target });
+    assert.equal(res.prevented, false);
+  }
+  assert.equal(copiedEmbeds.length, 4);
+
+  // Non-editable [contenteditable="false"] target still allows embed copy
+  const nonEditableDiv = imgItemEl.createDiv({ attr: { contenteditable: "false" } });
+  const nonEditableRes = imgItemEl.dispatch("keydown", { key: "c", ctrlKey: true, target: nonEditableDiv });
+  assert.equal(nonEditableRes.prevented, true);
+  assert.equal(copiedEmbeds.length, 5);
+
   // 6. Double-click passes resolved file to MediaViewer
   imgItemEl.dispatch("dblclick", { target: imgEl });
   assert.equal(viewerCalls.length, 1);
@@ -1058,7 +1356,7 @@ test("MediaViewer renders accessible copy button and handles click, Enter/Space,
   interface ScopeBinding {
     modifiers: string[] | null;
     key: string | null;
-    handler: () => boolean | undefined;
+    handler: (event?: { repeat?: boolean }) => boolean | undefined;
   }
 
   class FakeModal {
@@ -1069,7 +1367,7 @@ test("MediaViewer renders accessible copy button and handles click, Enter/Space,
     readonly scopeBindings: ScopeBinding[] = [];
     closed = false;
     readonly scope = {
-      register: (modifiers: string[] | null, key: string | null, handler: () => boolean | undefined) => {
+      register: (modifiers: string[] | null, key: string | null, handler: (event?: { repeat?: boolean }) => boolean | undefined) => {
         this.scopeBindings.push({ modifiers, key, handler });
         return {};
       },
@@ -1152,6 +1450,11 @@ test("MediaViewer renders accessible copy button and handles click, Enter/Space,
   // Non-collapsed selection lets native copy proceed
   doc.selection = { isCollapsed: false };
   assert.equal(copyBinding.handler(), undefined);
+  assert.equal(copied.length, 2);
+
+  // Key repeat is swallowed without duplicating copy
+  doc.selection = { isCollapsed: true };
+  assert.equal(copyBinding.handler({ repeat: true }), false);
   assert.equal(copied.length, 2);
 
   // Keyboard Enter on copy button copies current image

@@ -61,7 +61,10 @@ export class MediaViewer extends Modal {
     setIcon(closeButton, "x");
     closeButton.addEventListener("click", () => this.close());
 
-    this.scope.register(["Mod"], "c", () => {
+    this.scope.register(["Mod"], "c", (event) => {
+      if (event?.repeat) {
+        return false;
+      }
       const doc = this.containerEl.ownerDocument ?? (typeof document !== "undefined" ? document : null);
       if (doc?.getSelection?.()?.isCollapsed === false) {
         return;

@@ -64,8 +64,11 @@ interface WindowWithHostApis extends Window {
   Blob?: typeof Blob;
   Image?: typeof Image;
   URL?: typeof URL;
+  AbortController?: typeof AbortController;
   createEl?: <K extends keyof HTMLElementTagNameMap>(tag: K) => HTMLElementTagNameMap[K];
 }
+
+const FETCH_TIMEOUT_MS = 15_000;
 
 const EXTENSION_MIMES: Record<string, string> = {
   png: "image/png",
@@ -141,14 +144,16 @@ export async function copyImageBitmap(app: App, source: CopyImageSource, win?: W
   }
 
   // Construct ClipboardItem synchronously with Promise<Blob> so iOS/WebKit retains user activation.
+  // Attach a no-op rejection observer immediately so an async failure before write() settles never
+  // triggers unhandledrejection (the original promise still rejects for ClipboardItem).
   const pngBlobPromise = resolvePngBlob(app, source, targetWin);
+  void pngBlobPromise.catch(() => {});
   try {
     const item = new ClipboardItemCtor({ "image/png": pngBlobPromise });
     await clipboard.write([item]);
     new Notice(t("copiedImage"));
     return true;
   } catch {
-    void pngBlobPromise.catch(() => {});
     new Notice(t("copyImageFailed"));
     return false;
   }
@@ -171,36 +176,47 @@ async function copyImageDesktop(
       rawBytes = null;
     }
   } else if (isHttpUrl(source.url)) {
-    const response = await requestUrl({ url: source.url });
-    if (typeof response.status === "number" && response.status >= 400) {
+    const response = await withTimeout(requestUrl({ url: source.url }), FETCH_TIMEOUT_MS, win);
+    if (typeof response.status === "number" && (response.status < 200 || response.status >= 300)) {
       return false;
     }
     rawBytes = toOwnedBytes(response.arrayBuffer);
     mimeHint = headerContentType(response.headers);
+  } else if (source.url) {
+    // Out-of-vault file:/// URLs are served via Obsidian's distinct-origin resource protocol
+    // (app://<hash>/...), where untainted fetch() reads raw bytes cleanly without canvas SecurityError.
+    const local = await fetchLocalResourceBytes(source.url, win);
+    if (local) {
+      rawBytes = local.bytes;
+      mimeHint = local.mime;
+    }
   }
 
   if (rawBytes && rawBytes.byteLength > 0) {
     const mime = detectImageMime(rawBytes) ?? mimeHint;
-    const direct = createNativeImageFromBytes(electron.nativeImage, rawBytes, mime, win);
-    if (direct) {
-      electron.clipboard.writeImage(direct);
-      return true;
+    // Electron nativeImage ignores JPEG EXIF Orientation (tags 2..8) and returns empty for WebP/AVIF/SVG/GIF/BMP.
+    const canUseDirectNativeImage = mime === "image/png"
+      || (mime === "image/jpeg" && !hasNonNormalExifOrientation(rawBytes))
+      || mime === null;
+    if (canUseDirectNativeImage) {
+      const direct = createNativeImageFromBytes(electron.nativeImage, rawBytes, mime, win);
+      if (direct) {
+        electron.clipboard.writeImage(direct);
+        return true;
+      }
     }
 
-    // Format not directly decoded by Electron nativeImage (e.g. WebP, AVIF, SVG, GIF).
-    // Vault files are same-origin so rendered imgEl can be drawn directly; remote HTTP(S)
-    // images must be decoded from the CORS-free requestUrl bytes to avoid canvas tainting.
+    // Decode from rawBytes first to avoid distinct-origin canvas taint on rendered <img> elements
+    // (app://obsidian.md vs app://<vault-hash>) and avoid MediaViewer slide-switch races.
     let pngBytes: Uint8Array<ArrayBuffer> | null = null;
-    if (source.file && isLoadedImage(source.imgEl)) {
+    const pngBlob = await bytesToPngBlob(rawBytes, mime, win);
+    pngBytes = pngBlob ? toOwnedBytes(await pngBlob.arrayBuffer()) : null;
+    if (!pngBytes && !isHttpUrl(source.url) && source.url) {
+      const urlBlob = await loadUrlToPngBlob(source.url, win);
+      pngBytes = urlBlob ? toOwnedBytes(await urlBlob.arrayBuffer()) : null;
+    }
+    if (!pngBytes && !isHttpUrl(source.url) && isLoadedImage(source.imgEl)) {
       pngBytes = await tryImageElementToPngBytes(source.imgEl, win);
-    }
-    if (!pngBytes) {
-      const pngBlob = await bytesToPngBlob(rawBytes, mime, win);
-      pngBytes = pngBlob ? toOwnedBytes(await pngBlob.arrayBuffer()) : null;
-    }
-    if (!pngBytes && source.file && source.url) {
-      const pngBlob = await loadUrlToPngBlob(source.url, win);
-      pngBytes = pngBlob ? toOwnedBytes(await pngBlob.arrayBuffer()) : null;
     }
     if (pngBytes && pngBytes.byteLength > 0) {
       const converted = createNativeImageFromBytes(electron.nativeImage, pngBytes, "image/png", win);
@@ -216,15 +232,14 @@ async function copyImageDesktop(
     return false;
   }
 
-  // Out-of-vault file:/// images (served via Obsidian's same-origin resource protocol),
-  // data:/blob: URLs, or vault fallback if readBinary was unavailable.
+  // Fallback for non-HTTP URLs when direct byte reading was unavailable: try CORS-enabled Image first.
   let pngBytes: Uint8Array<ArrayBuffer> | null = null;
-  if (isLoadedImage(source.imgEl)) {
-    pngBytes = await tryImageElementToPngBytes(source.imgEl, win);
+  if (source.url) {
+    const urlBlob = await loadUrlToPngBlob(source.url, win);
+    pngBytes = urlBlob ? toOwnedBytes(await urlBlob.arrayBuffer()) : null;
   }
-  if (!pngBytes && source.url) {
-    const pngBlob = await loadUrlToPngBlob(source.url, win);
-    pngBytes = pngBlob ? toOwnedBytes(await pngBlob.arrayBuffer()) : null;
+  if (!pngBytes && isLoadedImage(source.imgEl)) {
+    pngBytes = await tryImageElementToPngBytes(source.imgEl, win);
   }
   if (pngBytes && pngBytes.byteLength > 0) {
     const image = createNativeImageFromBytes(electron.nativeImage, pngBytes, "image/png", win);
@@ -251,21 +266,9 @@ async function resolvePngBlob(app: App, source: CopyImageSource, win: Window | u
       if (mime === "image/png") {
         return new BlobCtor([bytes], { type: "image/png" });
       }
-      if (isLoadedImage(source.imgEl)) {
-        const fromEl = await imageElementToPngBlob(source.imgEl, win);
-        if (fromEl) {
-          return fromEl;
-        }
-      }
       const fromBytes = await bytesToPngBlob(bytes, mime, win);
       if (fromBytes) {
         return fromBytes;
-      }
-    }
-    if (isLoadedImage(source.imgEl)) {
-      const fromEl = await imageElementToPngBlob(source.imgEl, win);
-      if (fromEl) {
-        return fromEl;
       }
     }
     if (source.url) {
@@ -274,12 +277,18 @@ async function resolvePngBlob(app: App, source: CopyImageSource, win: Window | u
         return fromUrl;
       }
     }
+    if (isLoadedImage(source.imgEl)) {
+      const fromEl = await imageElementToPngBlob(source.imgEl, win);
+      if (fromEl) {
+        return fromEl;
+      }
+    }
     throw new Error("Could not encode vault image as PNG.");
   }
 
   if (isHttpUrl(source.url)) {
-    const response = await requestUrl({ url: source.url });
-    if (typeof response.status === "number" && response.status >= 400) {
+    const response = await withTimeout(requestUrl({ url: source.url }), FETCH_TIMEOUT_MS, win);
+    if (typeof response.status === "number" && (response.status < 200 || response.status >= 300)) {
       throw new Error(`HTTP ${response.status}`);
     }
     const bytes = toOwnedBytes(response.arrayBuffer);
@@ -297,16 +306,27 @@ async function resolvePngBlob(app: App, source: CopyImageSource, win: Window | u
     throw new Error("Could not encode remote image as PNG.");
   }
 
+  if (source.url) {
+    const local = await fetchLocalResourceBytes(source.url, win);
+    if (local && local.bytes.byteLength > 0) {
+      const mime = detectImageMime(local.bytes) ?? local.mime;
+      if (mime === "image/png") {
+        return new BlobCtor([local.bytes], { type: "image/png" });
+      }
+      const fromBytes = await bytesToPngBlob(local.bytes, mime, win);
+      if (fromBytes) {
+        return fromBytes;
+      }
+    }
+    const fromUrl = await loadUrlToPngBlob(source.url, win);
+    if (fromUrl) {
+      return fromUrl;
+    }
+  }
   if (isLoadedImage(source.imgEl)) {
     const fromEl = await imageElementToPngBlob(source.imgEl, win);
     if (fromEl) {
       return fromEl;
-    }
-  }
-  if (source.url) {
-    const fromUrl = await loadUrlToPngBlob(source.url, win);
-    if (fromUrl) {
-      return fromUrl;
     }
   }
   throw new Error("No image source available.");
@@ -331,7 +351,7 @@ function createNativeImageFromBytes(
     }
   }
 
-  const dataUrlSupported = mime === null || mime === "image/png" || mime === "image/jpeg" || mime === "image/bmp";
+  const dataUrlSupported = mime === null || mime === "image/png" || mime === "image/jpeg";
   if (typeof nativeImage.createFromDataURL === "function" && dataUrlSupported) {
     try {
       const dataUrl = `data:${mime ?? "image/png"};base64,${bytesToBase64(bytes, win)}`;
@@ -344,6 +364,38 @@ function createNativeImageFromBytes(
     }
   }
   return null;
+}
+
+async function fetchLocalResourceBytes(
+  url: string,
+  win: Window | undefined,
+): Promise<{ bytes: Uint8Array<ArrayBuffer>; mime: string | null } | null> {
+  if (!win || typeof win.fetch !== "function") {
+    return null;
+  }
+  const hostWin: WindowWithHostApis = win;
+  const AbortCtor = hostWin.AbortController ?? (typeof AbortController === "function" ? AbortController : undefined);
+  const controller = AbortCtor ? new AbortCtor() : null;
+  try {
+    const response = await withTimeout(
+      win.fetch(url, controller ? { signal: controller.signal } : undefined),
+      FETCH_TIMEOUT_MS,
+      win,
+      () => controller?.abort(),
+    );
+    const badStatus = typeof response.status === "number" && (response.status < 200 || response.status >= 300);
+    if (response.ok === false || badStatus) {
+      return null;
+    }
+    const bytes = toOwnedBytes(await withTimeout(response.arrayBuffer(), FETCH_TIMEOUT_MS, win, () => controller?.abort()));
+    if (bytes.byteLength === 0) {
+      return null;
+    }
+    const rawType = typeof response.headers?.get === "function" ? response.headers.get("content-type") : null;
+    return { bytes, mime: parseImageContentType(rawType) };
+  } catch {
+    return null;
+  }
 }
 
 async function bytesToPngBlob(
@@ -515,15 +567,88 @@ function loadImage(url: string, win: Window | undefined): Promise<HTMLImageEleme
       resolve(null);
       return;
     }
+    let settled = false;
+    const timer = scheduleTimeout(() => finish(null), FETCH_TIMEOUT_MS, win);
     const finish = (result: HTMLImageElement | null): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cancelTimeout(timer, win);
       img.onload = null;
       img.onerror = null;
       resolve(result);
     };
     img.onload = () => finish(img);
     img.onerror = () => finish(null);
+    // Request CORS-clean pixels for app://<hash>/... and other non-inline URLs so canvas export is untainted.
+    if (!isInlineUrl(url)) {
+      img.crossOrigin = "anonymous";
+    }
     img.src = url;
   });
+}
+
+function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  win: Window | undefined,
+  onTimeout?: () => void,
+): Promise<T> {
+  void promise.catch(() => {});
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const timer = scheduleTimeout(() => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      onTimeout?.();
+      reject(new Error("Image copy request timed out."));
+    }, ms, win);
+
+    promise.then(
+      (value) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cancelTimeout(timer, win);
+        resolve(value);
+      },
+      (error: unknown) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cancelTimeout(timer, win);
+        reject(error instanceof Error ? error : new Error("Image copy request failed."));
+      },
+    );
+  });
+}
+
+function scheduleTimeout(fn: () => void, ms: number, win: Window | undefined): number | null {
+  if (win && typeof win.setTimeout === "function") {
+    return win.setTimeout(fn, ms);
+  }
+  if (typeof window !== "undefined" && typeof window.setTimeout === "function") {
+    return window.setTimeout(fn, ms);
+  }
+  return null;
+}
+
+function cancelTimeout(handle: number | null, win: Window | undefined): void {
+  if (handle === null) {
+    return;
+  }
+  if (win && typeof win.clearTimeout === "function") {
+    win.clearTimeout(handle);
+    return;
+  }
+  if (typeof window !== "undefined" && typeof window.clearTimeout === "function") {
+    window.clearTimeout(handle);
+  }
 }
 
 function isLoadedImage(img: HTMLImageElement | null | undefined): img is HTMLImageElement {
@@ -534,6 +659,10 @@ function isHttpUrl(url: string): boolean {
   return /^https?:\/\//i.test(url);
 }
 
+function isInlineUrl(url: string): boolean {
+  return /^(?:data|blob):/i.test(url);
+}
+
 function extensionMime(extension: string | undefined): string | null {
   if (!extension) {
     return null;
@@ -541,19 +670,125 @@ function extensionMime(extension: string | undefined): string | null {
   return EXTENSION_MIMES[extension.toLowerCase()] ?? null;
 }
 
+function parseImageContentType(value: string | null | undefined): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const mime = value.split(";")[0]?.trim().toLowerCase();
+  return mime && mime.startsWith("image/") ? mime : null;
+}
+
 function headerContentType(headers: Record<string, string> | undefined): string | null {
   if (!headers) {
     return null;
   }
   for (const [key, value] of Object.entries(headers)) {
-    if (key.toLowerCase() === "content-type" && typeof value === "string") {
-      const mime = value.split(";")[0]?.trim().toLowerCase();
-      if (mime && mime.startsWith("image/")) {
-        return mime;
-      }
+    if (key.toLowerCase() === "content-type") {
+      return parseImageContentType(value);
     }
   }
   return null;
+}
+
+/**
+ * Returns true when a JPEG contains an EXIF IFD0 Orientation tag in 2..8 (rotated/mirrored),
+ * which Electron's `nativeImage.createFromBuffer` ignores and must instead decode via browser APIs.
+ */
+export function hasNonNormalExifOrientation(bytes: Uint8Array): boolean {
+  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
+    return false;
+  }
+
+  let offset = 2;
+  while (offset + 1 < bytes.length) {
+    if (bytes[offset] !== 0xff) {
+      return false;
+    }
+    while (offset < bytes.length && bytes[offset] === 0xff) {
+      offset += 1;
+    }
+    if (offset >= bytes.length) {
+      return false;
+    }
+    const marker = bytes[offset];
+    offset += 1;
+    // Start of Scan (0xDA) or End of Image (0xD9): metadata segments end here.
+    if (marker === 0xda || marker === 0xd9) {
+      return false;
+    }
+    // Standalone markers without length fields (TEM, RST0..RST7, SOI).
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) {
+      continue;
+    }
+    if (offset + 2 > bytes.length) {
+      return false;
+    }
+    const segLen = (bytes[offset] << 8) | bytes[offset + 1];
+    if (segLen < 2 || offset + segLen > bytes.length) {
+      return false;
+    }
+    const segStart = offset + 2;
+    const segEnd = offset + segLen;
+
+    if (
+      marker === 0xe1
+      && segEnd - segStart >= 14
+      && bytes[segStart] === 0x45 && bytes[segStart + 1] === 0x78
+      && bytes[segStart + 2] === 0x69 && bytes[segStart + 3] === 0x66
+      && bytes[segStart + 4] === 0x00 && bytes[segStart + 5] === 0x00
+    ) {
+      const tiffStart = segStart + 6;
+      const b0 = bytes[tiffStart];
+      const b1 = bytes[tiffStart + 1];
+      const little = b0 === 0x49 && b1 === 0x49;
+      const big = b0 === 0x4d && b1 === 0x4d;
+      if (little || big) {
+        const readU16 = (pos: number): number => {
+          if (pos < tiffStart || pos + 2 > segEnd) {
+            return -1;
+          }
+          return little
+            ? bytes[pos] | (bytes[pos + 1] << 8)
+            : (bytes[pos] << 8) | bytes[pos + 1];
+        };
+        const readU32 = (pos: number): number => {
+          if (pos < tiffStart || pos + 4 > segEnd) {
+            return -1;
+          }
+          return (little
+            ? bytes[pos] | (bytes[pos + 1] << 8) | (bytes[pos + 2] << 16) | (bytes[pos + 3] << 24)
+            : (bytes[pos] << 24) | (bytes[pos + 1] << 16) | (bytes[pos + 2] << 8) | bytes[pos + 3]) >>> 0;
+        };
+
+        if (readU16(tiffStart + 2) === 0x002a) {
+          const ifdOffset = readU32(tiffStart + 4);
+          if (ifdOffset >= 8 && tiffStart + ifdOffset + 2 <= segEnd) {
+            const ifdStart = tiffStart + ifdOffset;
+            const entryCount = readU16(ifdStart);
+            for (let i = 0; i < entryCount; i += 1) {
+              const entryPos = ifdStart + 2 + i * 12;
+              if (entryPos + 12 > segEnd) {
+                break;
+              }
+              if (readU16(entryPos) === 0x0112) {
+                const fieldType = readU16(entryPos + 2);
+                const count = readU32(entryPos + 4);
+                if (fieldType === 3 && count >= 1) {
+                  const orientation = readU16(entryPos + 8);
+                  return orientation >= 2 && orientation <= 8;
+                }
+                return false;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    offset = segEnd;
+  }
+
+  return false;
 }
 
 /** Sniffs common image MIME types from magic bytes so Electron/Blob pipelines choose the right decoder. */
@@ -620,7 +855,8 @@ function looksLikeSvg(bytes: Uint8Array): boolean {
   if (trimmed.startsWith("<svg")) {
     return true;
   }
-  return (trimmed.startsWith("<?xml") || trimmed.startsWith("<!--")) && trimmed.includes("<svg");
+  return (trimmed.startsWith("<?xml") || trimmed.startsWith("<!--") || trimmed.startsWith("<!doctype"))
+    && trimmed.includes("<svg");
 }
 
 function toOwnedBytes(input: ArrayBuffer | Uint8Array): Uint8Array<ArrayBuffer> {
