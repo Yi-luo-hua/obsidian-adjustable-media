@@ -247,6 +247,26 @@ const MESSAGES = {
     zh: "拖动以移动布局块",
     en: "Drag to move the layout",
   },
+  moveHere: {
+    zh: "移到这里",
+    en: "Move here",
+  },
+  swapTextMedia: {
+    zh: "交换图文位置",
+    en: "Swap media and text",
+  },
+  mergeLeft: {
+    zh: "合并到左侧",
+    en: "Merge to left",
+  },
+  mergeRight: {
+    zh: "合并到右侧",
+    en: "Merge to right",
+  },
+  cannotMergeTextMedia: {
+    zh: "当前文字块与媒体块无法直接合并（可能包含分栏、冲突设置或独立媒体行）。",
+    en: "Cannot merge this text block with media because it uses multiple columns, conflicting settings, or standalone media lines.",
+  },
   dropSkip: {
     zh: "下移 {lines} 行",
     en: "{lines} lines down",
@@ -771,8 +791,8 @@ const MESSAGES = {
     en: "The selection cannot be wrapped: it is already in a layout, holds code, math or comments, has text between two rows of media, or starts on an indented line or holds only indented media lines (part of a list or indented code).",
   },
   mergeNothing: {
-    zh: "光标所在的布局块后面没有紧挨着的布局块，或者其中一个块不能编辑、带有文字，或者后一个块的整体设置（宽度、环绕等）和这个块不同。",
-    en: "There is no layout block right after this one, one of the two cannot be edited or has text beside its media, or the next block's own settings (width, wrapping and so on) differ from this one's.",
+    zh: "光标所在的布局块后面没有紧挨着的布局块，或者其中一个块不能编辑、已是图文并排块、同为纯文字块，或者两个块的设置不兼容。",
+    en: "There is no layout block right after this one, one of the two cannot be edited or already has text beside its media, both are text-only blocks, or their settings are incompatible.",
   },
   unwrapNothing: {
     zh: "光标不在布局块里。",

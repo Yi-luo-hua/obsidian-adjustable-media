@@ -1,6 +1,6 @@
-import { findV2Blocks, hasSideText, markMediaRow, readEmbedRow, readMediaEmbeds, readStandaloneWebFrame, serializeBlock, serializeRow, MAX_EMBEDS_PER_ROW, type V2Block, type V2Meta } from "../format/v2.ts";
+import { findV2Blocks, hasSideText, isTextBlock, markMediaRow, readEmbedRow, readMediaEmbeds, readStandaloneWebFrame, serializeBlock, serializeRow, MAX_EMBEDS_PER_ROW, type V2Block, type V2Meta } from "../format/v2.ts";
 import { planWrap } from "../input/insertion.ts";
-import { isEditable, wrapLines, type BlockEdit, type LineChange } from "../layout/edits.ts";
+import { isEditable, planMergeTextAndMedia, wrapLines, type BlockEdit, type LineChange } from "../layout/edits.ts";
 import { metaFromModel, modelFromBlock, rowEmbeds } from "../layout/model.ts";
 import { fencedCodeBlocks, scanMarkdownContainers, scanMarkdownLines } from "../markdown/lineContext.ts";
 
@@ -151,24 +151,38 @@ export function blockAt(lines: readonly string[], line: number): V2Block | null 
 }
 
 /**
- * Merges the block around `line` with the next one, when only blank lines separate them. Blocks with
- * text beside their media are not merged: the text of one would end up between rows of the other.
- * The merged block keeps the first block's settings, so the next block may only set what the first
- * sets the same way, unknown keys included: nothing it says is dropped.
+ * Merges the block around `line` with the next one, when only blank lines separate them. Media-only
+ * pairs combine their rows (keeping the first block's settings, so the next block may only set what
+ * the first sets the same way, unknown keys included). An adjacent text-only + media-only pair
+ * merges into a side-by-side media+text layout (text before media -> text on left; media before
+ * text -> text on right) through `planMergeTextAndMedia`. Blocks that already have text beside
+ * media, or two text-only blocks, are not merged.
  */
 export function planMergeWithNext(lines: readonly string[], line: number): LineChange | null {
   const blocks = findV2Blocks(lines);
   const index = blocks.findIndex((block) => block.openLine <= line && line <= block.closeLine);
   const current = blocks[index];
   const next = blocks[index + 1];
-  const mergeable = (block: V2Block | undefined): block is V2Block => block !== undefined && isEditable(block) && !hasSideText(block);
-  if (index < 0 || !mergeable(current) || !mergeable(next) || !settingsKept(current, next)) {
+  if (index < 0 || !current || !next || !isEditable(current) || !isEditable(next)) {
     return null;
   }
   for (let between = current.closeLine + 1; between < next.openLine; between += 1) {
     if ((lines[between] ?? "").trim() !== "") {
       return null;
     }
+  }
+
+  const isMediaOnly = (block: V2Block): boolean => block.rows.length > 0 && !hasSideText(block);
+  if (isTextBlock(current) && isMediaOnly(next)) {
+    const merged = planMergeTextAndMedia(current, next, "left", "media");
+    return merged ? { from: current.openLine, to: next.closeLine, replacement: merged[1].replacement } : null;
+  }
+  if (isMediaOnly(current) && isTextBlock(next)) {
+    const merged = planMergeTextAndMedia(next, current, "right", "media");
+    return merged ? { from: current.openLine, to: next.closeLine, replacement: merged[1].replacement } : null;
+  }
+  if (!isMediaOnly(current) || !isMediaOnly(next) || !settingsKept(current, next)) {
+    return null;
   }
 
   const first = modelFromBlock(current);

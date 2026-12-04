@@ -2,7 +2,7 @@ import { Notice, editorInfoField, setIcon, type App } from "obsidian";
 import type { Extension } from "@codemirror/state";
 import { EditorView, ViewPlugin } from "@codemirror/view";
 
-import { planModelEdit } from "../layout/edits.ts";
+import { planAddMediaToTextBlock, planModelEdit } from "../layout/edits.ts";
 import { insertItem } from "../layout/model.ts";
 import { takePlainEmbed, takePlainMermaid, type TakenEmbed } from "../layout/plainEmbed.ts";
 import { createDragGhost, type DragGhost } from "./dragGhost.ts";
@@ -186,6 +186,18 @@ async function dropPlain(app: App, view: EditorView, taken: TakenEmbed | null, s
   // Located again at drop time, from the note as it is now.
   if (!taken || taken.embed.raw !== initial.embed.raw) {
     new Notice(t("writeNotFound"));
+    return;
+  }
+  if (drop.target.kind === "swapText") {
+    return;
+  }
+  if (drop.target.kind === "besideText") {
+    const target = planAddMediaToTextBlock(drop.context.block, taken.embed, drop.target.mediaSide);
+    if (!target) {
+      new Notice(t("cannotMergeTextMedia"));
+      return;
+    }
+    await commitEdits(app, sourcePath, [taken.edit, target], { view });
     return;
   }
   const target = planModelEdit(drop.context.block, insertItem(drop.context.model, { embed: taken.embed, weight: null, caption: null }, drop.target));

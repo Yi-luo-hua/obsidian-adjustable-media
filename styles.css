@@ -1185,6 +1185,79 @@ body.vml-is-dragging * {
   bottom: -6px;
 }
 
+/* Internal drag-to-swap target over the text column of the same media+text block. */
+.vml-layout__text.vml-drop-swap {
+  background-color: hsla(var(--accent-h), var(--accent-s), var(--accent-l), 0.12);
+  border-radius: var(--radius-m);
+  outline: 2px dashed var(--interactive-accent);
+  outline-offset: 2px;
+  position: relative;
+}
+
+.vml-layout__text.vml-drop-swap::after {
+  background: var(--interactive-accent);
+  border-radius: var(--radius-s);
+  color: var(--text-on-accent);
+  content: attr(data-vml-drop-label);
+  font-size: var(--font-ui-smaller);
+  left: 50%;
+  padding: 2px 8px;
+  pointer-events: none;
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+  z-index: 4;
+}
+
+/* Half-box drop target when dragging media onto a text-only layout block. */
+.vml-layout.vml-drop-merge-left::before,
+.vml-layout.vml-drop-merge-right::before {
+  background-color: hsla(var(--accent-h), var(--accent-s), var(--accent-l), 0.14);
+  border: 2px dashed var(--interactive-accent);
+  border-radius: var(--radius-m);
+  bottom: 2px;
+  box-sizing: border-box;
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  top: 2px;
+  width: calc(50% - 4px);
+  z-index: 4;
+}
+
+.vml-layout.vml-drop-merge-left::before {
+  left: 2px;
+}
+
+.vml-layout.vml-drop-merge-right::before {
+  right: 2px;
+}
+
+.vml-layout.vml-drop-merge-left::after,
+.vml-layout.vml-drop-merge-right::after {
+  background: var(--interactive-accent);
+  border-radius: var(--radius-s);
+  color: var(--text-on-accent);
+  content: attr(data-vml-drop-label);
+  font-size: var(--font-ui-smaller);
+  padding: 2px 8px;
+  pointer-events: none;
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+  z-index: 5;
+}
+
+.vml-layout.vml-drop-merge-left::after {
+  left: 25%;
+}
+
+.vml-layout.vml-drop-merge-right::after {
+  left: 75%;
+}
+
 .vml-handle {
   opacity: 0;
   position: absolute;
@@ -1349,17 +1422,29 @@ body.vml-is-dragging * {
 .vml-frame__move {
   align-items: center;
   background: var(--interactive-accent);
-  border-radius: var(--radius-l);
+  border-radius: 999px;
   box-shadow: 0 0 6px hsla(var(--accent-h), var(--accent-s), var(--accent-l), 0.6);
   color: var(--text-on-accent);
   cursor: grab;
   display: flex;
-  height: 14px;
+  height: 18px;
   justify-content: center;
-  left: calc(50% - 20px);
-  top: -8px;
-  width: 40px;
+  left: calc(50% - 24px);
+  top: -10px;
+  transition: opacity 120ms ease, transform 120ms ease, box-shadow 120ms ease;
+  width: 48px;
   z-index: 4;
+}
+
+.vml-frame__move::before {
+  content: "";
+  inset: -6px -10px;
+  position: absolute;
+}
+
+.vml-frame__move:hover {
+  box-shadow: 0 1px 8px hsla(var(--accent-h), var(--accent-s), var(--accent-l), 0.75);
+  transform: scale(1.06);
 }
 
 .vml-frame__move svg {
@@ -1385,6 +1470,10 @@ body.vml-is-dragging * {
   transform: translate(var(--vml-drop-x, 0), var(--vml-drop-y, 0));
   width: var(--vml-drop-width, 0);
   z-index: var(--layer-dragged-item, 80);
+}
+
+.vml-block-drop--merge {
+  background-color: hsla(var(--accent-h), var(--accent-s), var(--accent-l), 0.14);
 }
 
 .vml-block-drop--line {

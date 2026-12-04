@@ -1,8 +1,8 @@
 import { Menu, Notice, TFile, setIcon, type App } from "obsidian";
 
 import { MAX_ROW_HEIGHT, MIN_BLOCK_WIDTH, MIN_ROW_HEIGHT, type TextSide, type V2Block } from "../format/v2.ts";
-import { isEditable, planModelEdit, planMoveOut, planUnwrap, type BlockEdit, type EditFailureReason, type LinesAround } from "../layout/edits.ts";
-import { dropTarget, frameResizeDirection, outerFrameResizeDirection, positionOffset, resizePair, weightsFromWidths, type ItemBox, type RowBox } from "../layout/geometry.ts";
+import { isEditable, planAddMediaToTextBlock, planModelEdit, planMoveOut, planSwapTextSides, planUnwrap, type BlockEdit, type EditFailureReason, type LinesAround } from "../layout/edits.ts";
+import { dropTarget, frameResizeDirection, outerFrameResizeDirection, positionOffset, resizePair, swapTextTarget, textBlockDropSide, weightsFromWidths, type ItemBox, type RowBox, type TextColumnBox } from "../layout/geometry.ts";
 import { MULTI_ROW_GAP, resizeProportionedPair } from "../layout/rowGeometry.ts";
 import {
   canAddText,
@@ -68,10 +68,15 @@ export interface LayoutContext extends WriteOptions {
   position?: () => number;
 }
 
+export type DropTarget =
+  | MoveTarget
+  | { kind: "swapText"; side: TextSide }
+  | { kind: "besideText"; mediaSide: TextSide };
+
 export interface DropState {
   root: HTMLElement;
   context: LayoutContext;
-  target: MoveTarget;
+  target: DropTarget;
 }
 
 type FrameEdge = "right" | "bottom" | "corner";
@@ -83,6 +88,11 @@ interface FrameMetrics {
 }
 
 const contexts = new WeakMap<HTMLElement, LayoutContext>();
+
+/** Returns the live-preview context registered for a rendered layout element, if any. */
+export function layoutContextOf(root: HTMLElement): LayoutContext | undefined {
+  return contexts.get(root);
+}
 export const DRAG_THRESHOLD = 6;
 /** How far a column divider must move to count as a drag, so the clicks of a double-click write nothing. */
 const RESIZE_THRESHOLD = 3;
@@ -105,7 +115,16 @@ const FRAME_LABELS: Record<FrameEdge, MessageKey> = {
   bottom: "resizeBlockHeight",
   corner: "resizeBlock",
 };
-const DROP_CLASSES = ["vml-drop-before", "vml-drop-after", "vml-drop-row-before", "vml-drop-row-after", "vml-layout--drop-target"];
+const DROP_CLASSES = [
+  "vml-drop-before",
+  "vml-drop-after",
+  "vml-drop-row-before",
+  "vml-drop-row-after",
+  "vml-drop-swap",
+  "vml-drop-merge-left",
+  "vml-drop-merge-right",
+  "vml-layout--drop-target",
+];
 
 /**
  * Makes a layout drawn in live preview editable: drag to reorder (also into other blocks of the same
@@ -137,8 +156,31 @@ export function attachInteractions(root: HTMLElement, context: LayoutContext): v
   setUpLayoutMenu(root, context);
 }
 
+function textColumnBoxes(root: HTMLElement): TextColumnBox[] {
+  const rootRect = root.getBoundingClientRect();
+  return Array.from(root.querySelectorAll<HTMLElement>(":scope > .vml-layout__text"), (textEl) => {
+    const rect = textEl.getBoundingClientRect();
+    return {
+      side: textEl.dataset.side === "right" ? "right" : "left",
+      rect: {
+        left: rect.left,
+        right: rect.right,
+        top: Math.min(rect.top, rootRect.top),
+        bottom: Math.max(rect.bottom, rootRect.bottom),
+      },
+    };
+  });
+}
+
 /** Where an item dragged from `leaf` would land in a layout of the note at (x, y), if anywhere. */
-export function findDrop(doc: Document, sourcePath: string, leaf: Element | null, x: number, y: number): DropState | null {
+export function findDrop(
+  doc: Document,
+  sourcePath: string,
+  leaf: Element | null,
+  x: number,
+  y: number,
+  sourceRoot?: HTMLElement | null,
+): DropState | null {
   const hit = doc.elementFromPoint(x, y);
   const targetRoot = hit?.closest<HTMLElement>(".vml-layout")
     ?? hit?.closest(".vml-live-preview")?.querySelector<HTMLElement>(".vml-layout") ?? null;
@@ -149,6 +191,21 @@ export function findDrop(doc: Document, sourcePath: string, leaf: Element | null
   // The same note open in two panes would otherwise let one drag edit a block twice.
   if (targetRoot.closest(".workspace-leaf") !== leaf) {
     return null;
+  }
+
+  if (isTextOnly(targetContext.model)) {
+    if (targetRoot === sourceRoot || targetRoot.querySelector(".vml-text-editor") !== null) {
+      return null;
+    }
+    const mediaSide = textBlockDropSide(x, y, targetRoot.getBoundingClientRect());
+    return mediaSide ? { root: targetRoot, context: targetContext, target: { kind: "besideText", mediaSide } } : null;
+  }
+
+  if (sourceRoot === targetRoot && hasTextColumns(targetContext.model) && targetRoot.querySelector(".vml-text-editor") === null) {
+    const swapSide = swapTextTarget(x, y, textColumnBoxes(targetRoot));
+    if (swapSide) {
+      return { root: targetRoot, context: targetContext, target: { kind: "swapText", side: swapSide } };
+    }
   }
 
   const rows: RowBox[] = Array.from(targetRoot.querySelectorAll<HTMLElement>(".vml-row"), (rowEl) => ({
@@ -166,6 +223,17 @@ export function findDrop(doc: Document, sourcePath: string, leaf: Element | null
 
 export function showDropIndicator({ root, target }: DropState): void {
   root.addClass("vml-layout--drop-target");
+  if (target.kind === "swapText") {
+    const textEl = root.querySelector<HTMLElement>(`:scope > .vml-layout__text[data-side="${target.side}"]`);
+    textEl?.addClass("vml-drop-swap");
+    textEl?.setAttribute("data-vml-drop-label", t("swapTextMedia"));
+    return;
+  }
+  if (target.kind === "besideText") {
+    root.addClass(target.mediaSide === "left" ? "vml-drop-merge-left" : "vml-drop-merge-right");
+    root.setAttribute("data-vml-drop-label", t(target.mediaSide === "left" ? "mergeLeft" : "mergeRight"));
+    return;
+  }
   if (target.kind === "beside") {
     root.querySelector(`.vml-row[data-row="${target.position.row}"] .vml-item[data-index="${target.position.index}"]`)
       ?.addClass(target.side === "before" ? "vml-drop-before" : "vml-drop-after");
@@ -183,6 +251,7 @@ export function clearDropIndicators(doc: Document): void {
   for (const cls of DROP_CLASSES) {
     doc.querySelectorAll(`.${cls}`).forEach((el) => el.removeClass(cls));
   }
+  doc.querySelectorAll("[data-vml-drop-label]").forEach((el) => el.removeAttribute("data-vml-drop-label"));
 }
 
 /**
@@ -413,8 +482,11 @@ function startDrag(
       }
       clearDropIndicators(doc);
 
+      const overOwnText = hasTextColumns(context.model)
+        && root.querySelector(".vml-text-editor") === null
+        && swapTextTarget(event.clientX, event.clientY, textColumnBoxes(root)) !== null;
       const rowRect = rowEl?.getBoundingClientRect();
-      if (sideways && rowRect && event.clientY >= rowRect.top && event.clientY <= rowRect.bottom) {
+      if (sideways && !overOwnText && rowRect && event.clientY >= rowRect.top && event.clientY <= rowRect.bottom) {
         drop = null;
         offset = positionOffset(sideways.left, event.clientX - start.clientX, sideways.free, POSITION_SNAP);
         itemEl.removeClass("vml-item--dragging");
@@ -427,7 +499,7 @@ function startDrag(
       showPosition(null);
       itemEl.addClass("vml-item--dragging");
       ghost.move(event.clientX, event.clientY);
-      drop = findDrop(doc, context.sourcePath, root.closest(".workspace-leaf"), event.clientX, event.clientY);
+      drop = findDrop(doc, context.sourcePath, root.closest(".workspace-leaf"), event.clientX, event.clientY, root);
       if (drop) {
         showDropIndicator(drop);
       }
@@ -495,8 +567,19 @@ function measureSideways(rowEl: HTMLElement, itemEl: HTMLElement): { left: numbe
 }
 
 async function dropItem(source: LayoutContext, from: ItemPosition, drop: DropState): Promise<void> {
+  if (drop.target.kind === "swapText") {
+    const swapEdit = planSwapTextSides(source.block);
+    if (swapEdit) {
+      await commitEdits(source.app, source.sourcePath, [swapEdit], source);
+    }
+    return;
+  }
+
   // Within the same layout the item just moves.
   if (drop.context.block.openLine === source.block.openLine) {
+    if (drop.target.kind === "besideText") {
+      return;
+    }
     const moved = moveItem(source.model, from, drop.target);
     if (moved !== source.model) {
       await commitEdits(source.app, source.sourcePath, [planModelEdit(source.block, moved)], source);
@@ -509,6 +592,17 @@ async function dropItem(source: LayoutContext, from: ItemPosition, drop: DropSta
     return;
   }
   const sourceEdit = planModelEdit(source.block, taken.model);
+  if (drop.target.kind === "besideText") {
+    const targetEdit = planAddMediaToTextBlock(drop.context.block, taken.item.embed, drop.target.mediaSide, taken.item);
+    if (!targetEdit) {
+      new Notice(t("cannotMergeTextMedia"));
+      return;
+    }
+    if (sourceEdit) {
+      await commitEdits(source.app, source.sourcePath, [sourceEdit, targetEdit], source);
+    }
+    return;
+  }
   const targetEdit = planModelEdit(drop.context.block, insertItem(drop.context.model, taken.item, drop.target));
   // Both halves or nothing: writing only the removal would lose the embed.
   if (sourceEdit && targetEdit) {
@@ -994,6 +1088,7 @@ function showItemMenu(
   // Text beside the media lines up with them at the top, in the middle or at the bottom.
   if (hasTextColumns(context.model)) {
     addTextLayoutItem(menu, context);
+    addSwapTextSidesItem(menu, context);
     const aligns = [["top", "textTop", "align-vertical-justify-start"], ["center", "textCenter", "align-vertical-justify-center"], ["bottom", "textBottom", "align-vertical-justify-end"]] as const;
     for (const [valign, label, icon] of aligns) {
       menu.addItem((entry) => entry
@@ -1170,6 +1265,12 @@ function addBlockCaptionItem(menu: Menu, context: LayoutContext): void {
   }));
 }
 
+function addSwapTextSidesItem(menu: Menu, context: LayoutContext): void {
+  menu.addItem((entry) => entry.setTitle(t("swapTextMedia")).setIcon("arrow-left-right").setSection("vml-text").onClick(() => {
+    void commitEdits(context.app, context.sourcePath, [planSwapTextSides(context.block)], context);
+  }));
+}
+
 function setUpLayoutMenu(root: HTMLElement, context: LayoutContext): void {
   root.addEventListener("contextmenu", event => {
     if (event.defaultPrevented || eventElement(event)?.closest(".vml-text-editor")) return;
@@ -1178,6 +1279,10 @@ function setUpLayoutMenu(root: HTMLElement, context: LayoutContext): void {
     const menu = new Menu();
     addSourceItem(menu, context);
     if (context.model.rows.length > 0 && isEditable(context.block)) addBlockCaptionItem(menu, context);
+    if (hasTextColumns(context.model) && isEditable(context.block)) {
+      addTextLayoutItem(menu, context);
+      addSwapTextSidesItem(menu, context);
+    }
     menu.showAtMouseEvent(event);
   });
 }
