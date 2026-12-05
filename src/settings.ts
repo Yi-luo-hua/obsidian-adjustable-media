@@ -16,6 +16,8 @@ export interface VmlSettings {
   refLanguage: RefLanguageSetting;
   /** The display language of plugin menus and UI; auto follows Obsidian's. */
   uiLanguage: UiLanguageSetting;
+  /** Items without a caption of their own show the alt text or alias of their image or video. */
+  altCaptions: boolean;
   guideRevision: number;
   lastSeenReleaseNotes: string;
 }
@@ -27,6 +29,7 @@ export const DEFAULT_SETTINGS: VmlSettings = {
   layoutBorderColor: null,
   refLanguage: "auto",
   uiLanguage: "auto",
+  altCaptions: false,
   guideRevision: 0,
   lastSeenReleaseNotes: "",
 };
@@ -48,6 +51,7 @@ export function readSettings(saved: unknown): VmlSettings {
       : null,
     refLanguage: refLanguage ?? DEFAULT_SETTINGS.refLanguage,
     uiLanguage: uiLanguage ?? DEFAULT_SETTINGS.uiLanguage,
+    altCaptions: record.altCaptions === true,
     guideRevision: readGuideRevision(record.guideRevision),
     lastSeenReleaseNotes: typeof record.lastSeenReleaseNotes === "string" ? record.lastSeenReleaseNotes : "",
   };
@@ -96,6 +100,11 @@ export class VmlSettingTab extends PluginSettingTab {
         control: { type: "dropdown", key: "refLanguage", defaultValue: DEFAULT_SETTINGS.refLanguage, options: this.refLanguageOptions() },
       },
       {
+        name: t("settingAltCaptions"),
+        desc: t("settingAltCaptionsDesc"),
+        control: { type: "toggle", key: "altCaptions", defaultValue: DEFAULT_SETTINGS.altCaptions },
+      },
+      {
         name: t("settingCursorHighlight"),
         desc: t("settingCursorHighlightDesc"),
         control: { type: "toggle", key: "keepLayoutHighlight", defaultValue: DEFAULT_SETTINGS.keepLayoutHighlight },
@@ -129,7 +138,7 @@ export class VmlSettingTab extends PluginSettingTab {
     if (key === "autoConvert") {
       return this.host.settings.autoConvert;
     }
-    if (key === "keepLayoutHighlight" || key === "showReadingLayoutHighlight") return this.host.settings[key];
+    if (key === "keepLayoutHighlight" || key === "showReadingLayoutHighlight" || key === "altCaptions") return this.host.settings[key];
     return key === "refLanguage" ? this.host.settings.refLanguage : undefined;
   }
 
@@ -149,7 +158,7 @@ export class VmlSettingTab extends PluginSettingTab {
       this.host.settings.autoConvert = value;
       await this.host.saveSettings();
     }
-    if ((key === "keepLayoutHighlight" || key === "showReadingLayoutHighlight") && typeof value === "boolean") {
+    if ((key === "keepLayoutHighlight" || key === "showReadingLayoutHighlight" || key === "altCaptions") && typeof value === "boolean") {
       this.host.settings[key] = value;
       await this.host.saveSettings();
     }
@@ -239,6 +248,13 @@ export class VmlSettingTab extends PluginSettingTab {
         .onChange(async (value) => {
           await this.setControlValue("refLanguage", value);
         }));
+
+    new Setting(this.containerEl)
+      .setName(t("settingAltCaptions"))
+      .setDesc(t("settingAltCaptionsDesc"))
+      .addToggle((toggle) => toggle
+        .setValue(this.host.settings.altCaptions)
+        .onChange(async (value) => { await this.setControlValue("altCaptions", value); }));
 
     new Setting(this.containerEl)
       .setName(t("settingCursorHighlight"))

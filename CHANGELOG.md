@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add **Use alt text as captions** (off by default). Images and videos in layouts without a caption of their own show the alt text of `![text](…)` or the alias of `![[…|text]]`, with sizes and bare file names left out. The text is read when drawing and never copied into the layout settings ([#59](https://github.com/Yi-luo-hua/obsidian-adjustable-media/issues/59)).
+
 ## 2.0.0 - 2026-12-04
 
 - **Consistent multi-item rows.** Images and other media use the same proportions in Live Preview, Reading View, and exports. Rows without a saved height fill the available width. Resize handles start from the displayed dimensions.

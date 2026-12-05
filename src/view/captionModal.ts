@@ -7,19 +7,22 @@ export class CaptionModal extends Modal {
   private readonly initial: CaptionSettings;
   private readonly onSave: (settings: CaptionSettings) => void;
   private readonly title: string;
+  private readonly placeholder: string;
 
-  constructor(app: App, initial: CaptionSettings, onSave: (settings: CaptionSettings) => void, title = t("captionTitle")) {
+  constructor(app: App, initial: CaptionSettings, onSave: (settings: CaptionSettings) => void, title = t("captionTitle"),
+    placeholder = t("captionPlaceholder")) {
     super(app);
     this.initial = initial;
     this.onSave = onSave;
     this.title = title;
+    this.placeholder = placeholder;
   }
 
   override onOpen(): void {
     this.titleEl.setText(this.title);
     const textarea = this.contentEl.createEl("textarea", {
       cls: "vml-caption-modal__text",
-      attr: { placeholder: t("captionPlaceholder"), rows: "4" },
+      attr: { placeholder: this.placeholder, rows: "4" },
     });
     textarea.value = this.initial.text;
 

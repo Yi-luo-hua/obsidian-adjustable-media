@@ -1,7 +1,7 @@
 import { MarkdownRenderer, type App, type Component } from "obsidian";
 
 import { DEFAULT_COLUMN_GAP, DEFAULT_ROW_HEIGHT, pdfRegion, pdfRegionSize, type CaptionSettings, type TextSide } from "../format/v2.ts";
-import { effectiveFrameWidth, effectiveWidth, frameOffset, hasTextColumns, isTextOnly, rowOffset, webHeight, type LayoutItem, type LayoutModel, type LayoutRow } from "../layout/model.ts";
+import { effectiveFrameWidth, effectiveWidth, frameOffset, hasTextColumns, isTextOnly, rowOffset, shownCaption, webHeight, type LayoutItem, type LayoutModel, type LayoutRow } from "../layout/model.ts";
 import { multiRowGeometry, normalizeFlexGrows } from "../layout/rowGeometry.ts";
 import { markCaptions, numbered, type RefContext } from "./crossrefView.ts";
 import { canonicalMediaKey } from "../layout/mediaUrl.ts";
@@ -65,6 +65,23 @@ const mediaKeys = new WeakMap<HTMLElement, string>();
 const rowModels = new WeakMap<HTMLElement, LayoutRow>();
 const pendingLayouts = new WeakSet<HTMLElement>();
 const failedLayouts = new WeakSet<HTMLElement>();
+
+let altCaptionSetting: () => boolean = () => false;
+
+export function setAltCaptions(setting: () => boolean): void {
+  altCaptionSetting = setting;
+}
+
+/** Whether items without a caption of their own show their embed's description. */
+export function altCaptions(): boolean {
+  return altCaptionSetting();
+}
+
+/** What layouts are drawn with beyond their source: their numbers and the alt-caption setting. */
+export function drawnSignature(refs: RefContext | undefined): string {
+  const numbers = refs ? `${refs.language} ${refs.index.signature}` : "";
+  return altCaptionSetting() ? `${numbers} alt` : numbers;
+}
 
 /** Creating the root does not mean its asynchronous Markdown has finished. */
 export function layoutRenderState(root: HTMLElement): "pending" | "failed" | "rendered" {
@@ -503,8 +520,9 @@ function renderItem(rowEl: HTMLElement, row: LayoutRow, item: LayoutItem, index:
     }
   }
 
-  if (item.caption) {
-    renderCaption(itemEl, "vml-item__caption", { text: item.caption, align: row.captionAlign ?? "left", scale: item.captionScale ?? null }, options);
+  const caption = shownCaption(item, altCaptionSetting());
+  if (caption) {
+    renderCaption(itemEl, "vml-item__caption", { text: caption, align: row.captionAlign ?? "left", scale: item.captionScale ?? null }, options);
   }
 }
 

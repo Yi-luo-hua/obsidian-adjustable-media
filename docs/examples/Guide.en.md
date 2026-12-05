@@ -7,7 +7,7 @@
 - **Adjust image width**: Drag the divider between images to adjust width distribution; **double-click the divider** to reset widths to their aspect ratios.
 - **Resize layout block**: Drag the bottom edge of the block to adjust height; drag the bottom-right corner to scale proportionally.
 - **Adjust media arrangement**: Click and drag an image to reorder media within the layout (left/right/up/down); if a row has only one image, drag horizontally to adjust its offset.
-- **Captions & font sizes**: Right-click an image and choose "Edit caption…" to change text, alignment, and font size (Default / 125% / 150% / 200%); right-click the layout to choose "Edit layout caption…" for a caption below the whole block. Use `**bold**` to emphasize part of a caption.
+- **Captions & font sizes**: Right-click an image and choose "Edit caption…" to change text, alignment, and font size (Default / 125% / 150% / 200%); right-click the layout to choose "Edit layout caption…" for a caption below the whole block. Use `**bold**` to emphasize part of a caption. Turn on "Use alt text as captions" in settings to show the alt text of `![text](…)` or the alias of `![[…|text]]` under items without a caption of their own.
 - **Layout block position**: Drag the top handle up or down to move the block between paragraphs; for a narrow, non-floating block, **drag the top handle sideways** to position it freely across the line (preserved in Reading View and PDF exports).
 
 ---

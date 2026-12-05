@@ -17,6 +17,7 @@ import {
   setRowHeight,
   setSingleWidth,
   setWeights,
+  shownCaption,
   type LayoutModel,
 } from "../src/layout/model.ts";
 
@@ -202,4 +203,31 @@ test("text can be added beside media only while the layout does not wrap", () =>
   assert.equal(canAddText(modelFromBlock(parse(["<!-- vml -->", "![[a.png]]", "<!-- /vml -->"]))), true);
   assert.equal(canAddText(modelFromBlock(parse(['<!-- vml {"v":2,"wrap":"right"} -->', "![[a.png]]", "<!-- /vml -->"]))), false);
   assert.equal(canAddText(modelFromBlock(parse(['<!-- vml {"v":2,"type":"text"} -->', "Text", "<!-- /vml -->"]))), false);
+});
+
+test("with alt captions on, an item without its own caption shows its image or video description", () => {
+  const layout = model([
+    '<!-- vml {"v":2,"rows":[{"captions":["Own",null,null,null]},{},{}]} -->',
+    "![[a.png|Alias]] ![[b.png|Board|300]] ![Typical circuit](Assets/circuit.png) ![[clip.mp4|Clip]]",
+    "![[c.png|300x200]] ![circuit.png](Assets/circuit.png) ![circuit](Assets/circuit.png) ![  ](d.png)",
+    "![[e.excalidraw|Sketch]] ![[f.pdf#page=1&rect=0,0,10,10|Region]] <!-- vml-pdf-row -->",
+    "<!-- /vml -->",
+  ]);
+  const shown = (on: boolean): Array<Array<string | null>> => layout.rows.map((row) => row.items.map((item) => shownCaption(item, on)));
+  assert.deepEqual(shown(true), [["Own", "Board", "Typical circuit", "Clip"], [null, null, null, null], [null, null]]);
+  assert.deepEqual(shown(false), [["Own", null, null, null], [null, null, null, null], [null, null]]);
+  assert.deepEqual(metaFromModel(layout).rows[1], {});
+});
+
+test("automatic captions skip remote filenames and fall back past blank manual captions", () => {
+  const layout = model([
+    '<!-- vml {"v":2,"rows":[{},{"captions":["","  ","Manual"]}]} -->',
+    "![circuit.png](https://example.com/circuit.png?raw=1) ![circuit](https://example.com/circuit.png#view) ![circuit board.png](https://example.com/circuit%20board.png?raw=1) ![clip.mp4](https://example.com/clip.mp4#t=10)",
+    "![Diagram with query](https://example.com/circuit.png?name=other.png) ![Nonempty alias](diagram.png) ![[clip.mp4|Clip]]",
+    "<!-- /vml -->",
+  ]);
+  const shown = (on: boolean) => layout.rows.map((row) => row.items.map((item) => shownCaption(item, on)));
+  assert.deepEqual(shown(true), [[null, null, null, null], ["Diagram with query", "Nonempty alias", "Manual"]]);
+  assert.deepEqual(shown(false), [[null, null, null, null], [null, null, "Manual"]]);
+  assert.deepEqual(metaFromModel(layout).rows[1]?.captions, ["", "  ", "Manual"]);
 });

@@ -10,8 +10,8 @@ import { registerTableMenu } from "./src/view/tableMenu.ts";
 import { registerLayoutTouch } from "./src/view/layoutTouch.ts";
 import { registerCornerInputGuard } from "./src/view/cornerInput.ts";
 import { calloutImageExtension, registerCalloutImages } from "./src/view/calloutImages.ts";
-import { invalidateMediaSize } from "./src/view/layoutView.ts";
-import { livePreviewExtension, refreshLayoutHighlights } from "./src/view/livePreview.ts";
+import { invalidateMediaSize, setAltCaptions } from "./src/view/layoutView.ts";
+import { livePreviewExtension, redrawLayouts, refreshLayoutHighlights } from "./src/view/livePreview.ts";
 import { registerMediaRefresh } from "./src/view/mediaRefresh.ts";
 import { plainMediaDrag } from "./src/view/plainDrag.ts";
 import { plainWebEmbeds } from "./src/view/plainWebEmbeds.ts";
@@ -28,7 +28,8 @@ import bundledStyles from "./styles.css";
 export default class AdjustableMediaPlugin extends Plugin {
   settings: VmlSettings = { ...DEFAULT_SETTINGS };
   api: AdjustableMediaApi | undefined;
-  private refreshReadingHighlights = (): void => {};
+  private readingView?: ReturnType<typeof registerReadingView>;
+  private drawnAltCaptions = false;
 
   override async onload(): Promise<void> {
     this.settings = readSettings(await this.loadData());
@@ -43,8 +44,10 @@ export default class AdjustableMediaPlugin extends Plugin {
     this.addSettingTab(new VmlSettingTab(this.app, this));
     setRefLanguage(() => this.settings.refLanguage);
     setUiLanguage(() => this.settings.uiLanguage);
+    this.drawnAltCaptions = this.settings.altCaptions;
+    setAltCaptions(() => this.settings.altCaptions);
 
-    this.refreshReadingHighlights = registerReadingView(this, () => this.settings.showReadingLayoutHighlight);
+    this.readingView = registerReadingView(this, () => this.settings.showReadingLayoutHighlight);
     registerModeScroll(this);
     registerCrossrefs(this);
     registerCalloutImages(this);
@@ -107,7 +110,12 @@ export default class AdjustableMediaPlugin extends Plugin {
   async saveSettings(): Promise<void> {
     this.updateLayoutBorderColor(this.settings.layoutBorderColor);
     refreshLayoutHighlights();
-    this.refreshReadingHighlights();
+    this.readingView?.refreshHighlights();
+    if (this.drawnAltCaptions !== this.settings.altCaptions) {
+      this.drawnAltCaptions = this.settings.altCaptions;
+      redrawLayouts();
+      this.readingView?.refreshLayouts();
+    }
     await this.saveData(this.settings);
   }
 

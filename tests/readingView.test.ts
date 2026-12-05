@@ -372,6 +372,29 @@ test("moving retained media into a different block reinstalls that block's setti
   host.dispose();
 });
 
+for (const kind of ["markdown", "canvas"] as const) {
+  test(`${kind} preview refreshes installed captions when the setting changes with the same source`, async () => {
+    const text = '<!-- vml -->\n![[image.png|A caption]]\n<!-- /vml -->';
+    const host = await readingViewHarness(text, false, text, kind);
+    const section = host.section(text);
+    host.frame();
+    assert.deepEqual(host.renderedCaptions, [[null]]);
+
+    host.setAltCaptions(true);
+    assert.equal(host.rerenders, 1);
+    section.reprocess(text);
+    host.frame();
+    assert.deepEqual(host.renderedCaptions, [[null], ["A caption"]]);
+
+    host.setAltCaptions(false);
+    assert.equal(host.rerenders, 2);
+    section.reprocess(text);
+    host.frame();
+    assert.deepEqual(host.renderedCaptions, [[null], ["A caption"], [null]]);
+    host.dispose();
+  });
+}
+
 for (const event of ["layoutChanged", "mutate"] as const) {
   test(`Canvas ${event} reinstalls a retained media section with its new row settings`, async () => {
     const text = '<!-- vml {"v":2,"rows":[{"height":100},{"height":300}]} -->\n![[first.png]]\n\n![[second.png]]\n<!-- /vml -->';

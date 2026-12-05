@@ -12,6 +12,7 @@ import {
   MIN_ROW_HEIGHT,
   MIN_TEXT_SIZE,
   hasTextColumns as blockHasTextColumns,
+  isRemoteTarget,
   readBlockAlign,
   readBlockCaption,
   readBlockSkip,
@@ -635,6 +636,33 @@ export function setCaption(model: LayoutModel, position: ItemPosition, caption: 
     ...row,
     items: row.items.map((current, index) => (index === position.index ? { ...current, caption: text, captionScale } : current)),
   }));
+}
+
+/** The caption an item shows: its own, or else, with `altCaptions`, the description in its embed. */
+export function shownCaption(item: LayoutItem, altCaptions: boolean): string | null {
+  return item.caption?.trim() ? item.caption : (altCaptions ? altCaption(item.embed) : null);
+}
+
+/** An image's or video's alt text or alias, size left out; null when it only repeats the file's name. */
+export function altCaption(embed: V2Embed): string | null {
+  if (embed.kind !== "image" && embed.kind !== "video") return null;
+  const alt = embed.alt.trim();
+  if (!alt || alt === embed.target) return null;
+
+  const remote = isRemoteTarget(embed.target);
+  const path = remote ? embed.target.split(/[?#]/, 1)[0] : embed.target;
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  let decodedName = name;
+  if (remote) {
+    try {
+      decodedName = decodeURIComponent(name);
+    } catch {
+      // An invalid escape leaves the raw name available for comparison.
+    }
+  }
+  const fileNames = [name, decodedName];
+  return alt === path || fileNames.some((fileName) => alt === fileName || alt === fileName.replace(/\.[^.]*$/, ""))
+    ? null : alt;
 }
 
 export function setCaptionAlign(model: LayoutModel, rowIndex: number, captionAlign: CaptionAlign): LayoutModel {

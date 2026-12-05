@@ -5,6 +5,7 @@ import { isEditable, planAddMediaToTextBlock, planDetachTextColumn, planModelEdi
 import { dropTarget, frameResizeDirection, outerFrameResizeDirection, positionOffset, resizePair, swapTextTarget, textBlockDropSide, weightsFromWidths, type ItemBox, type RowBox, type TextColumnBox } from "../layout/geometry.ts";
 import { MULTI_ROW_GAP, resizeProportionedPair } from "../layout/rowGeometry.ts";
 import {
+  altCaption,
   canAddText,
   effectiveWidth,
   effectiveFrameWidth,
@@ -43,7 +44,7 @@ import { writeBlockEdits, type WriteOptions } from "../layout/writeBack.ts";
 import { CaptionModal } from "./captionModal.ts";
 import { createDragGhost } from "./dragGhost.ts";
 import { copyEmbedText, copyImageBitmap } from "./imageCopy.ts";
-import { applySizing } from "./layoutView.ts";
+import { altCaptions, applySizing } from "./layoutView.ts";
 import { resolveMedia } from "./media.ts";
 import { liveMediaUrl } from "./mediaRefresh.ts";
 import { MediaViewer, type ViewerImage } from "./mediaViewer.ts";
@@ -1067,13 +1068,15 @@ function showItemMenu(
   // actions added at the end.
   menu.addItem((entry) => entry.setTitle(t("editCaption")).setIcon("text").setSection("vml-caption").onClick(() => {
     const currentAlign = row.captionAlign ?? "left";
-    new CaptionModal(context.app, { text: item.caption ?? "", align: currentAlign, scale: item.captionScale ?? null }, ({ text, align, scale }) => {
+    const currentText = item.caption?.trim() ? item.caption : "";
+    const alt = !currentText && altCaptions() ? altCaption(item.embed) : null;
+    new CaptionModal(context.app, { text: currentText, align: currentAlign, scale: item.captionScale ?? null }, ({ text, align, scale }) => {
       let model = setCaption(context.model, position, text, scale);
       if (align !== currentAlign) {
         model = setCaptionAlign(model, position.row, align);
       }
       void commitEdits(context.app, context.sourcePath, [planModelEdit(context.block, model)], context);
-    }).open();
+    }, undefined, alt === null ? undefined : t("captionAltPlaceholder", { text: alt })).open();
   }));
   addBlockCaptionItem(menu, context);
 
