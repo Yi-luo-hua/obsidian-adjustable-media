@@ -394,6 +394,10 @@ const MESSAGES = {
     zh: "输入图注…（Ctrl+Enter 保存）",
     en: "Type a caption… (Ctrl+Enter to save)",
   },
+  captionAltPlaceholder: {
+    zh: "留空则显示图片描述：{text}",
+    en: "Leave empty to show the alt text: {text}",
+  },
   captionAlignLeft: {
     zh: "居左",
     en: "Left",
@@ -473,6 +477,14 @@ const MESSAGES = {
   settingCursorHighlightDesc: {
     zh: "默认关闭。悬停在布局块上，或编辑其源码和文字栏时显示高亮。开启后，实时预览中的布局块边框持续高亮。",
     en: "Off by default. Layout borders highlight on hover or while editing their source or text columns. Turn this on to keep the borders highlighted in live preview.",
+  },
+  settingAltCaptions: {
+    zh: "用图片描述作图注",
+    en: "Use alt text as captions",
+  },
+  settingAltCaptionsDesc: {
+    zh: "布局里的图片或视频没有手动图注时，显示嵌入里写的描述：![描述](…) 的 Alt 文字或 ![[…|描述]] 的别名。尺寸参数和单纯的文件名不显示；只在显示时读取，不写入笔记。默认关闭。",
+    en: "When an image or video in a layout has no caption of its own, show the description written in its embed: the alt text of ![text](…) or the alias of ![[…|text]]. Sizes and bare file names are left out. Read when drawing only; nothing is written to the note. Off by default.",
   },
   settingReadingHighlight: {
     zh: "阅读模式显示布局块边框",

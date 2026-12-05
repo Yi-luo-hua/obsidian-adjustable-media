@@ -514,6 +514,13 @@ test("planAddMediaToTextBlock adds single embeds on left or right, preserving te
   // Drop on right half -> text left, media right
   const addRight = planAddMediaToTextBlock(textBlock, taken.embed, "right");
   assert.ok(addRight);
+  const aliasSource = "![[photo.png|原厂典型应用|300]]";
+  const alias = takePlainEmbed([aliasSource], 0, 0);
+  assert.ok(alias);
+  const sizedAlias = planAddMediaToTextBlock(textBlock, alias.embed, "right", { captionScale: 1.5 });
+  assert.ok(sizedAlias);
+  assert.match(sizedAlias.replacement[0], /"rows":\[\{"captionScales":\[1\.5\]\}\]/);
+  assert.ok(sizedAlias.replacement.includes(aliasSource));
   assert.deepEqual(apply(note, [taken.edit, addRight]), [
     '<!-- vml {"v":2,"textAlign":"center","size":1.1,"future":7} -->',
     "正文说明",

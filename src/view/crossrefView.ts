@@ -226,7 +226,7 @@ function mathSource(section: string): string | null {
 }
 
 /** Reads references and caption labels out of the drawn text of `el`, code aside. */
-function numberTextNodes(el: HTMLElement, refs: RefContext): void {
+export function numberTextNodes(el: HTMLElement, refs: RefContext): void {
   const walker = el.doc.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   const nodes: Text[] = [];
   for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {

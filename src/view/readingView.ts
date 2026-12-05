@@ -7,7 +7,7 @@ import { drawnFrom, drawsInOpeningSection, isStale, type Drawn } from "../layout
 import { effectiveWrapSkips } from "../layout/floatOrder.ts";
 import { modelFromBlock } from "../layout/model.ts";
 import { ViewProjection, type SourceCoverage } from "../layout/viewProjection.ts";
-import { layoutIsRendered, layoutRenderState, renderLayout } from "./layoutView.ts";
+import { drawnSignature, layoutIsRendered, layoutRenderState, renderLayout } from "./layoutView.ts";
 import { refContextOf, numbered, markCaptions, type RefContext } from "./crossrefView.ts";
 import { blockWarning } from "./messages.ts";
 import { sectionNoteText } from "./noteText.ts";
@@ -73,8 +73,13 @@ interface InstalledSection {
   context: MarkdownPostProcessorContext;
 }
 
+interface ReadingViewControls {
+  refreshHighlights(): void;
+  refreshLayouts(): void;
+}
+
 /** Each reader waits for its own host and confirms only sections actually installed in that pane. */
-export function registerReadingView(plugin: Plugin, showLayoutHighlight: () => boolean): () => void {
+export function registerReadingView(plugin: Plugin, showLayoutHighlight: () => boolean): ReadingViewControls {
   const readers = new Map<PreviewHost, Reader>();
   const generations = new WeakMap<TFile, number>();
   const editedPanes = new Map<MarkdownView, { file: TFile; previousText: string | null; previousHadLayout: boolean; timer: number }>();
@@ -127,7 +132,7 @@ export function registerReadingView(plugin: Plugin, showLayoutHighlight: () => b
     const blocks = snapshot.blocks.map(ref => ref.block);
     const floatEnds = new Set(blocks.filter(block => isDrawable(block) && blockWrap(block) !== null).map(block => block.closeLine));
     const refs = blocks.length > 0 ? refContextOf(text) : undefined;
-    return { snapshot, lines, offsets, blocks, skips: effectiveWrapSkips(lines, blocks), refs, drawn: drawnFrom(blocks, numbersOf(refs), lines),
+    return { snapshot, lines, offsets, blocks, skips: effectiveWrapSkips(lines, blocks), refs, drawn: drawnFrom(blocks, drawnSignature(refs), lines),
       wrapped: floatEnds.size > 0, blankExtras: readingBlankExtras(lines, blocks, floatEnds) };
   };
 
@@ -574,13 +579,26 @@ export function registerReadingView(plugin: Plugin, showLayoutHighlight: () => b
     for (const view of editedPanes.keys()) revealReading(view);
     for (const reader of readers.values()) stop(reader);
   });
-  return () => {
-    const enabled = showLayoutHighlight();
-    for (const reader of readers.values()) reader.view.previewMode.containerEl.toggleClass(HIGHLIGHT, enabled);
+  return {
+    refreshHighlights() {
+      const enabled = showLayoutHighlight();
+      for (const reader of readers.values()) reader.view.previewMode.containerEl.toggleClass(HIGHLIGHT, enabled);
+    },
+    refreshLayouts() {
+      for (const reader of readers.values()) {
+        const { parsed } = reader;
+        if (!parsed.blocks.some(isDrawable)) continue;
+        const next = drawnFrom(parsed.blocks, drawnSignature(parsed.refs), parsed.lines);
+        if (!isStale(parsed.drawn, next)) continue;
+        parsed.drawn = next;
+        // Already requested source can stay the same while its rendered settings change.
+        reader.requested = null;
+        reader.needsRender = true;
+        wake(reader);
+      }
+    },
   };
 }
-
-function numbersOf(refs: RefContext | undefined): string { return refs ? `${refs.language} ${refs.index.signature}` : ""; }
 
 function sectionSource(parsed: Parsed, info: MarkdownSectionInformation): string {
   return parsed.lines.slice(info.lineStart, info.lineEnd + 1).join("\n");

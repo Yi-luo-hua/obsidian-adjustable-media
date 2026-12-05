@@ -36,3 +36,26 @@ test("persistent layout highlighting defaults off and both saved choices survive
     assert.equal(saved.keepLayoutHighlight, true);
   }
 });
+
+test("alt captions default off and a saved choice survives", async () => {
+  const settings = await mockedModule<{
+    readSettings(saved: unknown): { altCaptions: boolean };
+    VmlSettingTab: new (app: unknown, host: unknown) => {
+      setControlValue(key: string, value: unknown): Promise<void>;
+      getControlValue(key: string): unknown;
+    };
+  }>(new URL("../src/settings.ts", import.meta.url), {
+    obsidian: { PluginSettingTab: class {}, Setting: class {} },
+    "./guide/guideModal.ts": {}, "./guide/state.ts": { readGuideRevision }, "./view/messages.ts": {},
+  });
+  for (const saved of [undefined, {}, { altCaptions: "true" }, { altCaptions: 1 }]) {
+    assert.equal(settings.readSettings(saved).altCaptions, false);
+  }
+  const host = { settings: settings.readSettings({}), saved: "", async saveSettings() { this.saved = JSON.stringify(this.settings); } };
+  const tab = new settings.VmlSettingTab({}, host);
+  for (const value of [true, false]) {
+    await tab.setControlValue("altCaptions", value);
+    assert.equal(tab.getControlValue("altCaptions"), value);
+    assert.equal(settings.readSettings(JSON.parse(host.saved)).altCaptions, value);
+  }
+});

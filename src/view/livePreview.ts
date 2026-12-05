@@ -18,7 +18,7 @@ import { ParagraphParser } from "../markdown/paragraphParser.ts";
 import { setUpBlockMove } from "./blockDrag.ts";
 import { refContextOf, type RefContext } from "./crossrefView.ts";
 import { attachInteractions, refreshSizingHandles, type LayoutContext } from "./interactions.ts";
-import { applySizing, layoutIsRendered, renderLayout } from "./layoutView.ts";
+import { applySizing, drawnSignature, layoutIsRendered, renderLayout } from "./layoutView.ts";
 import { layoutHistory } from "./layoutHistory.ts";
 import { blockWarning, t } from "./messages.ts";
 import { isEditingText, keepWhileEditing, startTextEdit, stopTextEdit, type TextEditHost } from "./textEditing.ts";
@@ -55,6 +55,14 @@ const projectionMeasures = new WeakMap<EditorView, () => void>();
 
 /** Update open panes without rebuilding their widgets or interrupting column composition. */
 export function refreshLayoutHighlights(): void { for (const refresh of highlightRefreshers) refresh(); }
+
+const openViews = new Set<EditorView>();
+const layoutSettingsChanged = StateEffect.define<void>();
+
+/** Draws the layouts of open panes again, after a setting they are drawn with changed. */
+export function redrawLayouts(): void {
+  for (const view of openViews) view.dispatch({ effects: layoutSettingsChanged.of(undefined) });
+}
 
 function markHighlightWidget(el: HTMLElement, view: EditorView, block: V2Block): void {
   const id = blockIdentity(block);
@@ -164,7 +172,7 @@ export function livePreviewExtension(app: App, keepLayoutHighlight: () => boolea
         return withDecorations(app, tr.state, { ...value, ...measurements, breaks }, placedCursor, dragSelection);
       }
       if (tr.selection || environment || dragSelection !== value.dragSelection || placedCursor !== value.placedCursor
-        || tr.effects.some(effect => effect.is(setLayoutHighlight))) {
+        || tr.effects.some(effect => effect.is(setLayoutHighlight) || effect.is(layoutSettingsChanged))) {
         return withDecorations(app, tr.state, { ...value, ...measurements }, placedCursor, dragSelection);
       }
       rememberDocumentSnapshot(tr.state, value.snapshot);
@@ -216,6 +224,7 @@ export function livePreviewExtension(app: App, keepLayoutHighlight: () => boolea
         });
       };
       highlightRefreshers.add(refresh);
+      openViews.add(view);
       view.dom.doc.addEventListener("focusin", refresh);
       view.dom.doc.addEventListener("focusout", refresh);
       view.dom.win.addEventListener("focus", refresh);
@@ -225,6 +234,7 @@ export function livePreviewExtension(app: App, keepLayoutHighlight: () => boolea
       return { update: refresh, destroy() {
         destroyed = true;
         highlightRefreshers.delete(refresh);
+        openViews.delete(view);
         widgetHighlighters.delete(view);
         view.dom.doc.removeEventListener("focusin", refresh);
         view.dom.doc.removeEventListener("focusout", refresh);
@@ -396,8 +406,8 @@ function userPlaced(tr: Transaction): boolean {
 function withDecorations(app: App, state: EditorState, parsed: Parsed, placedCursor: boolean,
   dragSelection: LivePreviewState["dragSelection"] = null): LivePreviewState {
   const { blocks, lines, refs, snapshot, skips } = parsed;
-  // The numbering the layouts are drawn with, as their own widgets' keys hold it.
-  const numbers = refs ? `${refs.language} ${refs.index.signature}` : "";
+  // The numbering and settings the layouts are drawn with, as their own widgets' keys hold them.
+  const numbers = drawnSignature(refs);
   rememberDocumentSnapshot(state, snapshot);
   const ranges: Array<Range<Decoration>> = [];
   const sourcePath = snapshot?.origin.path ?? state.field(editorInfoField, false)?.file?.path ?? "";
@@ -570,8 +580,8 @@ class LayoutWidget extends WidgetType {
     this.measurements = measurements;
     this.cacheEpoch = measurements.heights.environmentEpoch;
     this.ref = ref;
-    // New numbers draw the layout again.
-    const numbers = refs ? `${refs.language} ${refs.index.signature}` : "";
+    // New numbers or settings draw the layout again.
+    const numbers = drawnSignature(refs);
     // A change of environment draws the layout again through the epoch, which the keys hold.
     const spec = `${numbers}\n${effectiveSkip}`;
     const mode = sourcePreview ? "source" : "live";
@@ -793,8 +803,8 @@ class RevealedWrapWidget extends WidgetType {
     this.sourcePath = sourcePath;
     this.refs = refs;
     this.effectiveSkip = effectiveSkip;
-    // New numbers draw the layout again.
-    const numbers = refs ? `${refs.language} ${refs.index.signature}` : "";
+    // New numbers or settings draw the layout again.
+    const numbers = drawnSignature(refs);
     this.key = `${blockIdentity(block)}\n${sourcePath}\n${effectiveSkip}\n${numbers}\n${block.lines.join("\n")}`;
   }
 

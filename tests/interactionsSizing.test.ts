@@ -60,6 +60,7 @@ class MockElement {
   props: Record<string, string> = {};
   attrs: Record<string, string> = {};
   dataset: Record<string, string> = {};
+  textContent = "";
   children: MockElement[] = [];
   parentElement: MockElement | null = null;
   listeners = new Map<string, Array<(event: unknown) => void>>();
@@ -117,6 +118,8 @@ class MockElement {
     this.attrs[name] = value;
     if (name.startsWith("data-")) this.dataset[name.slice(5)] = value;
   }
+
+  setText(text: string): void { this.textContent = text; }
 
   getAttribute(name: string): string | null {
     return this.attrs[name] ?? null;
@@ -237,6 +240,7 @@ async function createInteractionsHarness(options: { writeOk?: boolean } = {}) {
   const layoutView = await mockedModule<{
     renderLayout(container: unknown, opts: unknown): MockElement;
     applySizing(root: unknown, layout: model.LayoutModel): void;
+    setAltCaptions(setting: () => boolean): void;
   }>(new URL("../src/view/layoutView.ts", import.meta.url), {
     obsidian: { MarkdownRenderer: { render: () => Promise.resolve() } },
     "../format/v2.ts": format,
@@ -343,6 +347,22 @@ async function flushMicrotasks(): Promise<void> {
     await Promise.resolve();
   }
 }
+
+test("auto captions render embed descriptions as text even when Markdown rendering is available", async () => {
+  const { layoutView } = await createInteractionsHarness();
+  layoutView.setAltCaptions(() => true);
+  const lines = ["<!-- vml -->", "![[photo.png|---]] ![1. Overview](photo.png)", "<!-- /vml -->"];
+  const block = format.findV2Blocks(lines)[0];
+  assert.ok(block);
+  const container = new MockDocument().body;
+  const layout = layoutView.renderLayout(container, {
+    app: {}, sourcePath: "note.md", model: model.modelFromBlock(block), component: { register() {} },
+    editable: false, warning: null,
+  });
+  const captions = layout.querySelectorAll(".vml-item__caption");
+  assert.deepEqual(captions.map(el => el.textContent), ["---", "1. Overview"]);
+  assert.ok(captions.every(el => !el.hasClass("vml-item__caption--markdown")));
+});
 
 test("B1: row height handle starts from painted height on proportioned rows, but uses rowHeightForResize on non-proportioned web-mixed rows", async () => {
   const { mount, commits, latestOpener } = await createInteractionsHarness();

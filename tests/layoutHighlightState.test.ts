@@ -30,7 +30,7 @@ test("source hints follow caret heads and pane focus while toggles preserve widg
     "../layout/floatOrder.ts": floats, "../layout/viewProjection.ts": projections, "../layout/model.ts": model,
     "../markdown/crossref.ts": crossref,
     "../markdown/paragraphBreaks.ts": paragraphBreaks, "../markdown/paragraphParser.ts": paragraphParser,
-    "./blockDrag.ts": {}, "./crossrefView.ts": {}, "./interactions.ts": {}, "./layoutView.ts": {},
+    "./blockDrag.ts": {}, "./crossrefView.ts": {}, "./interactions.ts": {}, "./layoutView.ts": { drawnSignature: () => "" },
     "./layoutHistory.ts": { layoutHistory: () => [] }, "./hangingIndent.ts": { nativeListHanging: () => [] }, "./messages.ts": {}, "./textEditing.ts": {},
     "./wrapGuard.ts": { wrapGuard: () => [] }, "./viewEnvironment.ts": {}, "../editor/editorInfo.ts": editorInfo, "./obsidianInternals.ts": {}, "./widgetWhitespace.ts": { guardWidgetWhitespace() {} }, "./windows.ts": {},
   });

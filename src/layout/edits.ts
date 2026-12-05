@@ -419,13 +419,12 @@ export function planAddMediaToTextBlock(
   if (isV3 && Object.hasOwn(extra, "kind")) {
     return null;
   }
-  const caption = itemSettings?.caption ?? null;
   const item: LayoutItem = {
     embed,
     ...(embed.kind === "web" ? { height: itemSettings?.height ?? null } : {}),
     weight: null,
-    caption,
-    ...(caption ? { captionScale: itemSettings?.captionScale ?? null } : {}),
+    caption: itemSettings?.caption ?? null,
+    captionScale: itemSettings?.captionScale ?? null,
   };
   const row: LayoutRow = {
     items: [item],

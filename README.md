@@ -59,7 +59,7 @@ In Obsidian, run **Feature examples** from the command palette for an interactiv
 
 ### Settings & commands
 
-- **Settings**: Interface language, numbering language (English / Chinese / auto), auto-convert dropped/pasted media, keep layout borders highlighted (off by default), show layout borders in reading view (off by default), layout border color (defaults to Obsidian accent color), and **Feature overview**.
+- **Settings**: Interface language, numbering language (English / Chinese / auto), auto-convert dropped/pasted media, keep layout borders highlighted (off by default), show layout borders in reading view (off by default), use alt text as captions (shows an image or video's alt text or alias when it has no caption of its own; off by default), layout border color (defaults to Obsidian accent color), and **Feature overview**.
 - **Commands**: `Wrap selection in a layout`, `Merge with the next layout`, `Insert column break`, `Preview print layout`, `Export as PNG` (desktop only), `Remove the layout comments here`, `Remove layout comments from all notes…`, `Feature examples`, and `View release notes`.
 
 ---

@@ -57,12 +57,12 @@ for (const scenario of [
       "./src/view/layoutTouch.ts": { registerLayoutTouch: () => {} },
       "./src/view/cornerInput.ts": { registerCornerInputGuard: () => {} },
       "./src/view/calloutImages.ts": { calloutImageExtension: () => [], registerCalloutImages: () => {} },
-      "./src/view/layoutView.ts": { invalidateMediaSize: () => {} },
-      "./src/view/livePreview.ts": { livePreviewExtension: () => [], refreshLayoutHighlights: () => {} },
+      "./src/view/layoutView.ts": { invalidateMediaSize: () => {}, setAltCaptions: () => {} },
+      "./src/view/livePreview.ts": { livePreviewExtension: () => [], redrawLayouts: () => {}, refreshLayoutHighlights: () => {} },
       "./src/view/mediaRefresh.ts": { registerMediaRefresh: () => { mediaRefreshRegistered += 1; } },
       "./src/view/plainDrag.ts": { plainMediaDrag: () => [] },
       "./src/view/plainWebEmbeds.ts": { plainWebEmbeds: () => [] },
-      "./src/view/readingView.ts": { registerReadingView: () => () => {} },
+      "./src/view/readingView.ts": { registerReadingView: () => ({ refreshHighlights() {}, refreshLayouts() {} }) },
       "./src/view/modeScroll.ts": { registerModeScroll: () => {} },
       "./src/view/staticExport.ts": {
         createExportApi: () => ({

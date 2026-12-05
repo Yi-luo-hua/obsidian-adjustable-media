@@ -47,9 +47,11 @@ export async function readingViewHarness(initialText: string, startup = true, in
   let diskText = initialDiskText;
   let rerenders = 0;
   let mode = "preview";
+  let altCaptions = false;
   const renders: string[] = [];
   const webRenders: Array<() => void> = [];
   const renderedRows: Array<Array<number | null>> = [];
+  const renderedCaptions: Array<Array<string | null>> = [];
   let processor: PostProcessor;
   let onReady: () => void;
   const timers = new Map<number, () => void>();
@@ -115,9 +117,10 @@ export async function readingViewHarness(initialText: string, startup = true, in
     "../layout/floatOrder.ts": floatOrder,
     "../layout/model.ts": model,
     "../layout/viewProjection.ts": { ...projections, ViewProjection: TrackedProjection },
-    "./layoutView.ts": { renderLayout(_el: ElementStub, options: { model: model.LayoutModel; rowIndices?: number[] }) {
+    "./layoutView.ts": { drawnSignature: () => altCaptions ? " alt" : "", renderLayout(_el: ElementStub, options: { model: model.LayoutModel; rowIndices?: number[] }) {
       const rows = options.rowIndices ?? options.model.rows.map((_row, index) => index);
       renderedRows.push(rows.map(index => options.model.rows[index].height));
+      renderedCaptions.push(rows.flatMap(index => options.model.rows[index].items.map(item => model.shownCaption(item, altCaptions))));
       renders.push(rows.flatMap(index => options.model.rows[index].items.map(item => item.embed.raw)).join(" ")); return {};
     }, layoutIsRendered: () => true, layoutRenderState: () => "rendered" },
     "./crossrefView.ts": { refContextOf: () => undefined, numbered: (text: string) => text, markCaptions() {} },
@@ -133,8 +136,10 @@ export async function readingViewHarness(initialText: string, startup = true, in
     "./readingQuotes.ts": { alignReadingQuote: () => () => {} },
     "./viewEnvironment.ts": { watchEnvironment: () => { counts.environments++; return () => {}; } },
   };
-  const module = await mockedModule<{ registerReadingView(plugin: unknown, showLayoutHighlight: () => boolean): () => void }>(new URL("../../src/view/readingView.ts", import.meta.url), modules, { crypto });
-  module.registerReadingView(plugin, () => false);
+  type ReadingViewControls = ReturnType<typeof import("../../src/view/readingView.ts").registerReadingView>;
+  const module = await mockedModule<{ registerReadingView(plugin: unknown, showLayoutHighlight: () => boolean): ReadingViewControls }>(
+    new URL("../../src/view/readingView.ts", import.meta.url), modules, { crypto });
+  const controls = module.registerReadingView(plugin, () => false);
   if (startup) onReady!();
   return {
     get rerenders() { return rerenders; },
@@ -142,6 +147,8 @@ export async function readingViewHarness(initialText: string, startup = true, in
     get projection() { return trackedProjections.at(-1); },
     renders,
     renderedRows,
+    renderedCaptions,
+    setAltCaptions(value: boolean) { altCaptions = value; controls.refreshLayouts(); },
     counts,
     async finishWebRender() { webRenders.shift()!(); await new Promise<void>(resolve => setTimeout(resolve, 0)); },
     fileOpened() { listeners.get("file-open")!(); },
