@@ -160,7 +160,7 @@ export function modelFromBlock(block: V2Block): LayoutModel {
           ...(embed.kind === "web" ? { height: validHeights && typeof heights[index] === "number" ? clampHeight(heights[index]) : null } : {}),
           weight: settings.widths?.[index] ?? null,
           caption: settings.captions?.[index] ?? null,
-          captionScale: settings.captions?.[index] ? settings.captionScales?.[index] ?? null : null,
+          captionScale: settings.captionScales?.[index] ?? null,
         })),
         height: settings.height,
         width: settings.width,
@@ -631,7 +631,7 @@ export function setCaption(model: LayoutModel, position: ItemPosition, caption: 
   if (!item) {
     return model;
   }
-  const captionScale = text ? (scale === undefined ? item.captionScale ?? null : scale) : null;
+  const captionScale = scale === undefined ? (text ? item.captionScale ?? null : null) : scale;
   return updateRow(model, position.row, (row) => ({
     ...row,
     items: row.items.map((current, index) => (index === position.index ? { ...current, caption: text, captionScale } : current)),

@@ -115,6 +115,23 @@ test("caption size follows the item through a move and round trip, and clears wi
   assert.equal(metaFromModel(setCaption(reparsed, movedPosition, "")).rows[0]?.captionScales, undefined);
 });
 
+test("an automatic caption's explicit font size round trips without saving the description", () => {
+  const embed = "![Typical circuit](Assets/circuit.png)";
+  const position = { row: 0, index: 0 };
+  const original = model(["<!-- vml -->", embed, "<!-- /vml -->"]);
+  const enlarged = setCaption(original, position, " ", 1.5);
+  assert.deepEqual(metaFromModel(enlarged).rows[0], { captionScales: [1.5] });
+
+  const lines = serializeBlock(metaFromModel(enlarged), rowEmbeds(enlarged));
+  assert.equal(lines[1], embed);
+  const reparsed = model(lines);
+  const item = reparsed.rows[0].items[0];
+  assert.equal(item.captionScale, 1.5);
+  assert.equal(shownCaption(item, true), "Typical circuit");
+  assert.equal(shownCaption(item, false), null);
+  assert.deepEqual(metaFromModel(setCaption(reparsed, position, "", null)).rows[0], {});
+});
+
 test("a layout caption saves in the opening comment independently of item captions", () => {
   const lines = [sample[0], "![[a.png]]  ![[b.png]]  ", "", ...sample.slice(2)];
   const block = parse(lines);
