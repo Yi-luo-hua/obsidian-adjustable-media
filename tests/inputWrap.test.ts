@@ -80,3 +80,16 @@ test("media dropped below a floating layout get a block of their own", () => {
   const plain = ["<!-- vml -->", "![[a.png]]", "<!-- /vml -->", "", "![[b.png]]"];
   assert.deepEqual(run(plain, [4]), ["<!-- vml -->", "![[a.png]] ![[b.png]]", "<!-- /vml -->"]);
 });
+
+test("disabling single-image appending keeps batches and single videos eligible to join", () => {
+  const previous = ["<!-- vml -->", "![[a.png]]", "<!-- /vml -->"];
+  const options = { mergeWithPrevious: true, mergeSingleImageWithPrevious: false, defaults: { align: "right", maxWidthPx: 480 } } as const;
+  const wrap = (...lines: string[]) => planWrap([...previous, ...lines], lines.map((_, index) => previous.length + index), options);
+  assert.deepEqual(wrap("![[b.jpg]]"), { from: 3, to: 3, replacement: [
+    '<!-- vml {"v":2,"rows":[{"align":"right","maxWidthPx":480}]} -->', "![[b.jpg]]", "<!-- /vml -->",
+  ] });
+  for (const change of [wrap("![[b.jpg]]", "![[c.jpg]]"), wrap("![[clip.mp4]]")]) {
+    assert.equal(change?.from, 0);
+    assert.equal(change?.replacement[0], "<!-- vml -->");
+  }
+});

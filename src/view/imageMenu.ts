@@ -1,3 +1,4 @@
+import type { SingleImageDefaults } from "../input/insertion.ts";
 import { Menu, Notice, editorInfoField, requireApiVersion, type Plugin } from "obsidian";
 import { EditorView } from "@codemirror/view";
 
@@ -15,12 +16,12 @@ import { eventElement, onEveryDocument } from "./windows.ts";
  * Remote images share the host's event menu, but have no vault file and emit no file-menu event.
  * Standalone Mermaid widgets get their own wrapping menu.
  */
-export function registerImageMenu(plugin: Plugin): void {
+export function registerImageMenu(plugin: Plugin, defaults?: () => SingleImageDefaults): void {
   let clicked: Element | null = null;
   onEveryDocument(plugin, (doc) => plugin.registerDomEvent(doc, "contextmenu", (event) => {
     clicked = eventElement(event);
     const remoteImage = clicked?.closest<HTMLElement>(".cm-content .image-embed:not(.internal-embed)");
-    const addRemoteAction = remoteImage ? planImageAction(plugin, remoteImage) : null;
+    const addRemoteAction = remoteImage ? planImageAction(plugin, remoteImage, defaults?.()) : null;
     if (addRemoteAction) {
       if (requireApiVersion("1.6.0")) {
         addRemoteAction(Menu.forEvent(event));
@@ -39,11 +40,11 @@ export function registerImageMenu(plugin: Plugin): void {
   plugin.registerEvent(plugin.app.workspace.on("file-menu", (menu, _file, source) => {
     // PDF++ draws a PDF rectangle as an image in its own embed element.
     const embedEl = source === "link-context-menu" ? clicked?.closest<HTMLElement>(".cm-content :is(.image-embed, .pdf-cropped-embed)") : null;
-    if (embedEl) planImageAction(plugin, embedEl)?.(menu);
+    if (embedEl) planImageAction(plugin, embedEl, defaults?.())?.(menu);
   }));
 }
 
-function planImageAction(plugin: Plugin, embedEl: HTMLElement): ((menu: Menu) => void) | null {
+function planImageAction(plugin: Plugin, embedEl: HTMLElement, defaults?: SingleImageDefaults): ((menu: Menu) => void) | null {
   const editorEl = embedEl.closest<HTMLElement>(".cm-editor");
   const view = editorEl ? EditorView.findFromDOM(editorEl) : null;
   const info = view?.state.field(editorInfoField, false);
@@ -52,7 +53,7 @@ function planImageAction(plugin: Plugin, embedEl: HTMLElement): ((menu: Menu) =>
   if (!view || !editor || !file) return null;
 
   const original = editor.getValue(), lines = original.split("\n");
-  const change = planWrap(view, lines, embedEl);
+  const change = planWrap(view, lines, embedEl, defaults);
   if (!change) return null;
   return menu => menu.addItem(item => item.setTitle(t("wrapInLayout")).setIcon("layout-grid").setSection("image").onClick(() => {
     if (editor.getValue() !== original || !view.contentDOM.contains(embedEl)) {
@@ -104,11 +105,11 @@ function showDiagramMenu(plugin: Plugin, event: MouseEvent, diagram: HTMLElement
   menu.showAtMouseEvent(event);
 }
 
-function planWrap(view: EditorView, lines: readonly string[], embedEl: HTMLElement): ReturnType<typeof planWrapImage> {
+function planWrap(view: EditorView, lines: readonly string[], embedEl: HTMLElement, defaults?: SingleImageDefaults): ReturnType<typeof planWrapImage> {
   try {
     const position = view.posAtDOM(embedEl);
     const line = view.state.doc.lineAt(position);
-    return planWrapImage(lines, line.number - 1, position - line.from);
+    return planWrapImage(lines, line.number - 1, position - line.from, defaults);
   } catch {
     // The image is no longer part of the editor.
     return null;

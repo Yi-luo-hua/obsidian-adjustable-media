@@ -52,15 +52,16 @@ export default class AdjustableMediaPlugin extends Plugin {
     registerCrossrefs(this);
     registerCalloutImages(this);
     registerMediaRefresh(this, { onInvalidate: invalidateMediaSize });
+    const imageDefaults = () => ({ align: this.settings.defaultImageAlign, maxWidthPx: this.settings.defaultImageMaxWidth });
     this.registerEditorExtension([
       livePreviewExtension(this.app, () => this.settings.keepLayoutHighlight),
       crossrefExtension(),
       plainMediaDrag(this.app),
       plainWebEmbeds(this.app),
       calloutImageExtension(this.app),
-      autoConvert(this, () => this.settings.autoConvert),
+      autoConvert(this, () => ({ enabled: this.settings.autoConvert, mergeSingleImageWithPrevious: this.settings.autoConvertAppend, defaults: imageDefaults() })),
     ]);
-    registerImageMenu(this);
+    registerImageMenu(this, imageDefaults);
     registerTableMenu(this);
     registerLayoutTouch(this);
     registerCornerInputGuard(this);
@@ -70,7 +71,7 @@ export default class AdjustableMediaPlugin extends Plugin {
       this.api = undefined;
       exportApi.dispose();
     });
-    registerCommands(this, exportApi.api.exportV1);
+    registerCommands(this, exportApi.api.exportV1, imageDefaults);
     let guide: GuideModal | null = null;
     let releaseNotes: ReleaseNotesModal | null = null;
     let unloaded = false;

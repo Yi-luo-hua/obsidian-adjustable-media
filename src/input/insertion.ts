@@ -1,11 +1,26 @@
-import { MAX_EMBEDS_PER_ROW, blockWrap, findV2Blocks, hasSideText, readEmbedRow, serializeBlock, type V2Block, type V2Embed, type V2Meta } from "../format/v2.ts";
+import { MAX_EMBEDS_PER_ROW, blockWrap, findV2Blocks, hasSideText, readEmbedRow, serializeBlock, type Align, type V2RowMeta, type V2Block, type V2Embed, type V2Meta } from "../format/v2.ts";
 import { isEditable, type LineChange } from "../layout/edits.ts";
 import { insertItem, metaFromModel, modelFromBlock, rowEmbeds, type LayoutModel } from "../layout/model.ts";
 import { scanMarkdownContainers, scanMarkdownLines } from "../markdown/lineContext.ts";
 
+export interface SingleImageDefaults {
+  align: Align;
+  maxWidthPx: number | null;
+}
+
+export function singleImageRowMeta(embed: V2Embed, defaults?: SingleImageDefaults): V2RowMeta | null {
+  if (embed.kind !== "image" || !defaults) return null;
+  const meta: V2RowMeta = {};
+  if (defaults.align != null && defaults.align !== "center") meta.align = defaults.align;
+  if (defaults.maxWidthPx != null && embed.nativeWidth === null) meta.maxWidthPx = defaults.maxWidthPx;
+  return Object.keys(meta).length ? meta : null;
+}
+
 export interface WrapOptions {
   /** Join an editable block that ends right above the lines, with only blank lines in between. */
   mergeWithPrevious: boolean;
+  mergeSingleImageWithPrevious?: boolean;
+  defaults?: SingleImageDefaults;
 }
 
 /**
@@ -52,7 +67,9 @@ export function planWrap(lines: readonly string[], lineNumbers: readonly number[
     embeds.push(...row);
   }
 
-  const previous = options.mergeWithPrevious ? editableBlockRightAbove(blocks, lines, first) : null;
+  const singleImage = embeds.length === 1 && embeds[0].kind === "image";
+  const previous = options.mergeWithPrevious && !(singleImage && options.mergeSingleImageWithPrevious === false)
+    ? editableBlockRightAbove(blocks, lines, first) : null;
   if (previous) {
     const model = embeds.reduce(appendItem, modelFromBlock(previous));
     return { from: previous.openLine, to: last, replacement: serializeBlock(metaFromModel(model), rowEmbeds(model)) };
@@ -62,9 +79,10 @@ export function planWrap(lines: readonly string[], lineNumbers: readonly number[
   for (let start = 0; start < embeds.length; start += MAX_EMBEDS_PER_ROW) {
     rows.push(embeds.slice(start, start + MAX_EMBEDS_PER_ROW));
   }
+  const rowMeta = embeds.length === 1 ? singleImageRowMeta(embeds[0], options.defaults) : null;
   const meta: V2Meta = embeds.some(embed => embed.kind === "web")
     ? { version: 3, extra: { kind: "media" }, rows: rows.map(items => ({ items: items.length })) }
-    : { rows: [], extra: {} };
+    : { rows: rowMeta ? [rowMeta] : [], extra: {} };
   return { from: first, to: last, replacement: serializeBlock(meta, rows) };
 }
 

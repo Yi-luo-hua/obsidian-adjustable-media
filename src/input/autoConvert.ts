@@ -7,7 +7,7 @@ import { lineChangeEdit } from "../commands/plans.ts";
 import { writeBlockEdits } from "../layout/writeBack.ts";
 import { reportWriteError, t } from "../view/messages.ts";
 import { fileOfEditor } from "../view/obsidianInternals.ts";
-import { planWrap } from "./insertion.ts";
+import { planWrap, type SingleImageDefaults } from "./insertion.ts";
 
 const WINDOW_MS = 10_000;
 /** Files dragged from Obsidian's own file list are inserted right away. */
@@ -35,7 +35,7 @@ interface Pending {
  * layout right above them. Typing, undo and everything else in the note are never touched.
  * Off by default (setting).
  */
-export function autoConvert(plugin: Plugin, enabled: () => boolean): Extension {
+export function autoConvert(plugin: Plugin, options: () => { enabled: boolean; mergeSingleImageWithPrevious: boolean; defaults: SingleImageDefaults }): Extension {
   const pending = new Map<string, Pending>();
   const fileOf = (view: EditorView) => {
     const info = view.state.field(editorInfoField, false);
@@ -60,7 +60,7 @@ export function autoConvert(plugin: Plugin, enabled: () => boolean): Extension {
 
   const expect = (view: EditorView, expected: number | null, windowMs: number): void => {
     const path = fileOf(view)?.path;
-    if (!enabled() || !path) {
+    if (!options().enabled || !path) {
       return;
     }
     const previous = pending.get(path);
@@ -103,7 +103,8 @@ export function autoConvert(plugin: Plugin, enabled: () => boolean): Extension {
   const convert = (path: string, entry: Pending): void => {
     forget(path, entry);
     const view = entry.view;
-    if (!view || !enabled()) {
+    const { enabled, mergeSingleImageWithPrevious, defaults } = options();
+    if (!view || !enabled) {
       return;
     }
 
@@ -113,7 +114,7 @@ export function autoConvert(plugin: Plugin, enabled: () => boolean): Extension {
     const lineNumbers = entry.positions
       .filter((position) => position <= doc.length)
       .map((position) => doc.lineAt(position).number - 1);
-    const change = planWrap(doc.toString().split("\n"), lineNumbers, { mergeWithPrevious: true });
+    const change = planWrap(doc.toString().split("\n"), lineNumbers, { mergeWithPrevious: true, mergeSingleImageWithPrevious, defaults });
     if (!change) {
       return;
     }

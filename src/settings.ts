@@ -1,5 +1,6 @@
 import { PluginSettingTab, Setting, type App, type Plugin, type SettingDefinitionItem } from "obsidian";
 
+import { MIN_IMAGE_MAX_WIDTH, MAX_IMAGE_MAX_WIDTH, isAlign, type Align } from "./format/v2.ts";
 import { GuideModal } from "./guide/guideModal.ts";
 import { readGuideRevision } from "./guide/state.ts";
 import type { RefLanguageSetting } from "./view/crossrefView.ts";
@@ -8,6 +9,9 @@ import { t, type UiLanguageSetting } from "./view/messages.ts";
 export interface VmlSettings {
   /** Wrap dropped or pasted media in a layout. Off by default, since it changes the note. */
   autoConvert: boolean;
+  autoConvertAppend: boolean;
+  defaultImageAlign: Align;
+  defaultImageMaxWidth: number | null;
   /** Keep the normal editing frame visible even when the caret is elsewhere. */
   keepLayoutHighlight: boolean;
   showReadingLayoutHighlight: boolean;
@@ -24,6 +28,9 @@ export interface VmlSettings {
 
 export const DEFAULT_SETTINGS: VmlSettings = {
   autoConvert: false,
+  autoConvertAppend: true,
+  defaultImageAlign: "center",
+  defaultImageMaxWidth: null,
   keepLayoutHighlight: false,
   showReadingLayoutHighlight: false,
   layoutBorderColor: null,
@@ -37,6 +44,12 @@ export const DEFAULT_SETTINGS: VmlSettings = {
 const REF_LANGUAGES: readonly RefLanguageSetting[] = ["auto", "en", "zh"];
 const UI_LANGUAGES: readonly UiLanguageSetting[] = ["auto", "en", "zh"];
 
+export function normalizeDefaultImageMaxWidth(value: unknown): number | null {
+  const px = typeof value === "string" ? Number(value.trim()) : value;
+  return typeof px === "number" && Number.isFinite(px) && px > 0
+    ? Math.max(MIN_IMAGE_MAX_WIDTH, Math.min(MAX_IMAGE_MAX_WIDTH, Math.round(px))) : null;
+}
+
 /** Reads only the keys this version knows; anything else in the saved data is dropped. */
 export function readSettings(saved: unknown): VmlSettings {
   const record = typeof saved === "object" && saved !== null ? saved as Record<string, unknown> : {};
@@ -44,6 +57,9 @@ export function readSettings(saved: unknown): VmlSettings {
   const uiLanguage = UI_LANGUAGES.find((language) => language === record.uiLanguage);
   return {
     autoConvert: typeof record.autoConvert === "boolean" ? record.autoConvert : DEFAULT_SETTINGS.autoConvert,
+    autoConvertAppend: typeof record.autoConvertAppend === "boolean" ? record.autoConvertAppend : DEFAULT_SETTINGS.autoConvertAppend,
+    defaultImageAlign: isAlign(record.defaultImageAlign) ? record.defaultImageAlign : DEFAULT_SETTINGS.defaultImageAlign,
+    defaultImageMaxWidth: normalizeDefaultImageMaxWidth(record.defaultImageMaxWidth),
     keepLayoutHighlight: typeof record.keepLayoutHighlight === "boolean" ? record.keepLayoutHighlight : DEFAULT_SETTINGS.keepLayoutHighlight,
     showReadingLayoutHighlight: record.showReadingLayoutHighlight === true,
     layoutBorderColor: typeof record.layoutBorderColor === "string" && /^#[0-9a-f]{6}$/i.test(record.layoutBorderColor)
@@ -95,6 +111,21 @@ export class VmlSettingTab extends PluginSettingTab {
         control: { type: "toggle", key: "autoConvert", defaultValue: DEFAULT_SETTINGS.autoConvert },
       },
       {
+        name: t("settingAutoConvertAppend"),
+        desc: t("settingAutoConvertAppendDesc"),
+        control: { type: "toggle", key: "autoConvertAppend", defaultValue: DEFAULT_SETTINGS.autoConvertAppend },
+      },
+      {
+        name: t("settingDefaultImageAlign"),
+        desc: t("settingDefaultImageAlignDesc"),
+        control: { type: "dropdown", key: "defaultImageAlign", options: this.alignOptions(), defaultValue: DEFAULT_SETTINGS.defaultImageAlign },
+      },
+      {
+        name: t("settingDefaultImageMaxWidth"),
+        desc: t("settingDefaultImageMaxWidthDesc"),
+        render: setting => this.renderDefaultImageMaxWidth(setting),
+      },
+      {
         name: t("settingRefLanguage"),
         desc: t("settingRefLanguageDesc"),
         control: { type: "dropdown", key: "refLanguage", defaultValue: DEFAULT_SETTINGS.refLanguage, options: this.refLanguageOptions() },
@@ -135,8 +166,8 @@ export class VmlSettingTab extends PluginSettingTab {
     if (key === "uiLanguage") {
       return this.host.settings.uiLanguage;
     }
-    if (key === "autoConvert") {
-      return this.host.settings.autoConvert;
+    if (key === "autoConvert" || key === "autoConvertAppend" || key === "defaultImageAlign" || key === "defaultImageMaxWidth") {
+      return this.host.settings[key];
     }
     if (key === "keepLayoutHighlight" || key === "showReadingLayoutHighlight" || key === "altCaptions") return this.host.settings[key];
     return key === "refLanguage" ? this.host.settings.refLanguage : undefined;
@@ -154,8 +185,19 @@ export class VmlSettingTab extends PluginSettingTab {
       }
       return;
     }
-    if (key === "autoConvert" && typeof value === "boolean") {
-      this.host.settings.autoConvert = value;
+    if (key === "defaultImageMaxWidth") {
+      const width = normalizeDefaultImageMaxWidth(value);
+      if (width === null && value !== null && !(typeof value === "string" && value.trim() === "")) return;
+      if (this.host.settings.defaultImageMaxWidth === width) return;
+      this.host.settings.defaultImageMaxWidth = width;
+      await this.host.saveSettings();
+    }
+    if (key === "defaultImageAlign" && isAlign(value)) {
+      this.host.settings.defaultImageAlign = value;
+      await this.host.saveSettings();
+    }
+    if ((key === "autoConvert" || key === "autoConvertAppend") && typeof value === "boolean") {
+      this.host.settings[key] = value;
       await this.host.saveSettings();
     }
     if ((key === "keepLayoutHighlight" || key === "showReadingLayoutHighlight" || key === "altCaptions") && typeof value === "boolean") {
@@ -175,6 +217,30 @@ export class VmlSettingTab extends PluginSettingTab {
 
   private refLanguageOptions(): Record<RefLanguageSetting, string> {
     return { auto: t("refLanguageAuto"), zh: "中文 (图 1)", en: "English (Figure 1)" };
+  }
+
+  private alignOptions(): Record<Align, string> {
+    return { center: t("alignCenter"), left: t("alignLeft"), right: t("alignRight") };
+  }
+
+  private renderDefaultImageMaxWidth(setting: Setting): void {
+    setting.addText(text => {
+      const saved = () => String(this.host.settings.defaultImageMaxWidth ?? "");
+      text.inputEl.inputMode = "numeric";
+      text.setPlaceholder(t("noLimit")).setValue(saved()).onChange(async value => {
+        const input = value.trim();
+        const px = Number(input);
+        if (!input || (/^\d+$/.test(input) && px >= MIN_IMAGE_MAX_WIDTH && px <= MAX_IMAGE_MAX_WIDTH)) {
+          await this.setControlValue("defaultImageMaxWidth", input);
+        }
+      });
+      const finish = () => {
+        void this.setControlValue("defaultImageMaxWidth", text.getValue());
+        text.setValue(saved());
+      };
+      text.inputEl.addEventListener("blur", finish);
+      text.inputEl.addEventListener("change", finish);
+    });
   }
 
   private renderLayoutBorderColor(setting: Setting): void {
@@ -238,6 +304,19 @@ export class VmlSettingTab extends PluginSettingTab {
           this.host.settings.autoConvert = value;
           await this.host.saveSettings();
         }));
+
+    new Setting(this.containerEl)
+      .setName(t("settingAutoConvertAppend")).setDesc(t("settingAutoConvertAppendDesc"))
+      .addToggle(toggle => toggle.setValue(this.host.settings.autoConvertAppend)
+        .onChange(value => this.setControlValue("autoConvertAppend", value)));
+
+    new Setting(this.containerEl)
+      .setName(t("settingDefaultImageAlign")).setDesc(t("settingDefaultImageAlignDesc"))
+      .addDropdown(dropdown => dropdown.addOptions(this.alignOptions()).setValue(this.host.settings.defaultImageAlign)
+        .onChange(value => this.setControlValue("defaultImageAlign", value)));
+
+    this.renderDefaultImageMaxWidth(new Setting(this.containerEl)
+      .setName(t("settingDefaultImageMaxWidth")).setDesc(t("settingDefaultImageMaxWidthDesc")));
 
     new Setting(this.containerEl)
       .setName(t("settingRefLanguage"))

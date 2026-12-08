@@ -463,9 +463,35 @@ const MESSAGES = {
     en: "Convert dropped and pasted media",
   },
   settingAutoConvertDesc: {
-    zh: "开启后，拖入或粘贴图片、视频时，新插入的那几行会自动包成布局块；紧跟在已有布局块后面时并入那个块。只处理新插入的行，不会改动笔记的其他内容。",
-    en: "When on, media you drop or paste is wrapped in a layout block, or joins the layout block right above it. Only the newly inserted lines are touched.",
+    zh: "开启后，拖入或粘贴图片、视频时，新插入的那几行会自动包成布局块。只处理新插入的行，不会改动笔记的其他内容。",
+    en: "When on, media you drop or paste is wrapped in a layout block. Only the newly inserted lines are touched.",
   },
+  settingAutoConvertAppend: {
+    zh: "追加连续插入的单张图片",
+    en: "Append consecutive single images",
+  },
+  settingAutoConvertAppendDesc: {
+    zh: "仅在开启自动转换时生效。关闭后，每次粘贴或拖入单张图片会新建独立布局块，一次拖入多张仍合并成行。",
+    en: "Applies when automatic conversion is on. Turn off to give each single image you paste or drop its own layout. Images dropped together still share rows.",
+  },
+  settingDefaultImageAlign: {
+    zh: "默认单图对齐",
+    en: "Default single-image alignment",
+  },
+  settingDefaultImageAlignDesc: {
+    zh: "手动包装单张图片时使用此对齐方式。开启自动转换后，也用于拖入或粘贴单张图片新建的布局。",
+    en: "Align new single-image layouts when wrapping manually or, with automatic conversion on, when dropping or pasting an image.",
+  },
+  settingDefaultImageMaxWidth: {
+    zh: "默认单图最大宽度",
+    en: "Default single-image maximum width",
+  },
+  settingDefaultImageMaxWidthDesc: {
+    zh: "手动包装单张图片，或开启自动转换后拖入、粘贴单张图片新建布局时生效。范围为 50～4000 像素，留空表示不限制。嵌入自带的宽度优先。",
+    en: "Limit new single-image layouts when wrapping manually or, with automatic conversion on, when dropping or pasting an image. Enter 50–4000 pixels or leave blank for no limit. An embed’s own width takes precedence.",
+  },
+  noLimit: { zh: "不限制", en: "No limit" },
+  resetImageSize: { zh: "恢复嵌入尺寸", en: "Reset embed size" },
   settingRefLanguage: {
     zh: "图表编号的语言",
     en: "Language of figure and table numbers",

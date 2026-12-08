@@ -63,7 +63,7 @@ export function onlySizingDiffers(before: LayoutModel, after: LayoutModel): bool
   const content = (model: LayoutModel): unknown => {
     const { width: _width, frameWidth: _frameWidth, align: _align, frameOffset: _frameOffset, rows, ...rest } = model;
     return { ...rest, rows: rows.map(row => {
-      const { height: _height, width: _rowWidth, align: _rowAlign, offset: _offset, items, ...settings } = row;
+      const { height: _height, width: _rowWidth, maxWidthPx: _maxWidthPx, align: _rowAlign, offset: _offset, items, ...settings } = row;
       return { ...settings, items: items.map(({ weight: _weight, height: _height, ...item }) => item) };
     }) };
   };
@@ -75,6 +75,7 @@ export interface LayoutRow {
   height: number | null;
   /** Share of the container width; single-item rows only. */
   width: number | null;
+  maxWidthPx: number | null;
   /** Single-item rows only. */
   align: Align | null;
   /** Free horizontal position, 0 (left) to 1 (right); single-item rows only, overrides align. */
@@ -164,6 +165,7 @@ export function modelFromBlock(block: V2Block): LayoutModel {
         })),
         height: settings.height,
         width: settings.width,
+        maxWidthPx: settings.width !== null ? null : settings.maxWidthPx,
         align: settings.align,
         offset: settings.offset,
         captionAlign: settings.captionAlign,
@@ -234,6 +236,8 @@ export function metaFromModel(model: LayoutModel): V2Meta {
       }
       if (single && row.width !== null) {
         meta.width = row.width;
+      } else if (single && row.maxWidthPx !== null) {
+        meta.maxWidthPx = row.maxWidthPx;
       }
       if (single && row.offset !== null) {
         meta.offset = row.offset;
@@ -365,6 +369,7 @@ export function insertItem(model: LayoutModel, item: LayoutItem, target: MoveTar
       items: [{ ...item, weight: null }],
       height: null,
       width: null,
+      maxWidthPx: null,
       align: null,
       offset: null,
       captionAlign: null,
@@ -411,11 +416,17 @@ export function setWeights(model: LayoutModel, rowIndex: number, weights: readon
   }));
 }
 
+export function resetSingleSize(model: LayoutModel, rowIndex: number): LayoutModel {
+  const row = model.rows[rowIndex];
+  if (row?.items.length !== 1 || (row.width === null && row.maxWidthPx === null)) return model;
+  return updateRow(model, rowIndex, current => ({ ...current, width: null, maxWidthPx: null }));
+}
+
 export function setSingleWidth(model: LayoutModel, rowIndex: number, width: number): LayoutModel {
   if (model.rows[rowIndex]?.items.length !== 1 || !Number.isFinite(width)) {
     return model;
   }
-  return updateRow(model, rowIndex, (row) => ({ ...row, width: clampSingleWidth(width) }));
+  return updateRow(model, rowIndex, (row) => ({ ...row, width: clampSingleWidth(width), maxWidthPx: null }));
 }
 
 export function setAlign(model: LayoutModel, rowIndex: number, align: Align): LayoutModel {
@@ -609,7 +620,7 @@ export function scaleRows(
         return { ...row, items, height: clampHeight(base * factor) };
       }
       const current = row.width ?? singleWidths?.[index] ?? null;
-      return { ...row, items, ...(singleWidths && current !== null ? { width: clampSingleWidth(round(current * singleWidthFactor)) } : {}) };
+      return { ...row, items, ...(singleWidths && current !== null ? { maxWidthPx: null, width: clampSingleWidth(round(current * singleWidthFactor)) } : {}) };
     }),
   };
 }
@@ -677,6 +688,7 @@ export function setBlockCaption(model: LayoutModel, caption: CaptionSettings): L
 /** Splits rows with more than MAX_EMBEDS_PER_ROW items; the extra rows keep the row's height. */
 function rebalance(rows: LayoutRow[]): LayoutRow[] {
   return rows.flatMap((row) => {
+    if (row.items.length > 1) row.maxWidthPx = null;
     if (row.items.length <= MAX_EMBEDS_PER_ROW) {
       return [row];
     }
@@ -691,7 +703,7 @@ function rebalance(rows: LayoutRow[]): LayoutRow[] {
 }
 
 function rowLike(row: LayoutRow): LayoutRow {
-  return { items: [], height: row.height, width: null, align: null, offset: null, captionAlign: row.captionAlign, extra: {} };
+  return { items: [], height: row.height, width: null, maxWidthPx: null, align: null, offset: null, captionAlign: row.captionAlign, extra: {} };
 }
 
 function averageWeight(row: LayoutRow): number | null {

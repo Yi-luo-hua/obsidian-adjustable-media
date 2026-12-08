@@ -104,6 +104,7 @@ export interface ResolvedRow {
   widths: number[];
   /** Share of the container width for a single-embed row; null means natural size. */
   width: number | null;
+  maxWidthPx: number | null;
   align: Align;
   captions: Array<string | null>;
   captionAlign: CaptionAlign;
@@ -111,6 +112,9 @@ export interface ResolvedRow {
 
 export const CLOSE_LINE = "<!-- /vml -->";
 export const DEFAULT_ROW_HEIGHT = 220;
+export const MIN_IMAGE_MAX_WIDTH = 50;
+export const MAX_IMAGE_MAX_WIDTH = 4000;
+
 export const MIN_ROW_HEIGHT = 80;
 export const MAX_ROW_HEIGHT = 900;
 export const MAX_EMBEDS_PER_ROW = 4;
@@ -225,6 +229,7 @@ export function resolveRowMeta(meta: V2RowMeta, embedCount: number): ResolvedRow
     height: settings.height ?? DEFAULT_ROW_HEIGHT,
     widths: settings.widths ?? new Array<number>(embedCount).fill(1),
     width: settings.width,
+    maxWidthPx: settings.width !== null ? null : settings.maxWidthPx,
     align: settings.align ?? "center",
     captions: settings.captions ?? new Array<string | null>(embedCount).fill(null),
     captionAlign: settings.captionAlign ?? "left",
@@ -236,6 +241,7 @@ export interface RowSettings {
   height: number | null;
   widths: number[] | null;
   width: number | null;
+  maxWidthPx: number | null;
   align: Align | null;
   /** Free horizontal position of a single item; takes precedence over align. */
   offset: number | null;
@@ -246,15 +252,18 @@ export interface RowSettings {
   extra: V2RowMeta;
 }
 
-const ROW_KEYS = new Set(["height", "widths", "width", "align", "offset", "captions", "captionAlign", "captionScales"]);
+const ROW_KEYS = new Set(["height", "widths", "width", "maxWidthPx", "align", "offset", "captions", "captionAlign", "captionScales"]);
 
 export function readRowMeta(meta: V2RowMeta, embedCount: number): RowSettings {
   const height = finiteNumber(meta.height);
   const width = finiteNumber(meta.width);
+  const maxWidth = finiteNumber(meta.maxWidthPx);
 
   return {
     height: height === null ? null : clamp(Math.round(height), MIN_ROW_HEIGHT, MAX_ROW_HEIGHT),
     widths: positiveNumbers(meta.widths, embedCount),
+    maxWidthPx: embedCount === 1 && maxWidth !== null && maxWidth > 0
+      ? clamp(Math.round(maxWidth), MIN_IMAGE_MAX_WIDTH, MAX_IMAGE_MAX_WIDTH) : null,
     width: embedCount === 1 && width !== null && width >= 0.1 && width <= 1 ? width : null,
     align: embedCount === 1 && isAlign(meta.align) ? meta.align : null,
     offset: embedCount === 1 ? readOffset(meta.offset) : null,
@@ -694,7 +703,7 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-function isAlign(value: unknown): value is Align {
+export function isAlign(value: unknown): value is Align {
   return value === "left" || value === "center" || value === "right";
 }
 
