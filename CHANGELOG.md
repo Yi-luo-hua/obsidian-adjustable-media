@@ -1,13 +1,11 @@
 # Changelog
 
-## Unreleased
-
-- Keep single-image resizing smooth when a long caption is present. The resize handle follows the image corner, and the caption wraps to the image width.
+## 2.1.0 - 2026-12-12
 
 - Choose the default alignment of narrow, non-floating layouts in the plugin settings. Layouts with a saved position continue to use it.
-- Extend the highlight around each side of media layouts with **Media layout side padding**. The default is 0 px, and the setting leaves media sizes and paragraph spacing intact ([#65](https://github.com/Yi-luo-hua/obsidian-adjustable-media/issues/65)).
-
+- Extend each side of a media layout's highlight by 0–24 px with **Media layout side padding**. The default is 0 px. Media sizes, paragraph spacing, and the pane's scrollable area remain stable ([#65](https://github.com/Yi-luo-hua/obsidian-adjustable-media/issues/65)).
 - Add **Use alt text as captions** (off by default). Images and videos in layouts without a caption of their own show the alt text of `![text](…)` or the alias of `![[…|text]]`, with sizes and bare file names left out. The text is read when drawing and never copied into the layout settings ([#59](https://github.com/Yi-luo-hua/obsidian-adjustable-media/issues/59)).
+- Resize small images smoothly, including images with long captions. The resize handle follows the image corner, and the caption wraps to the image width.
 
 ## 2.0.0 - 2026-12-04
 
