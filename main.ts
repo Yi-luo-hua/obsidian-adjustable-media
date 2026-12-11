@@ -10,7 +10,7 @@ import { registerTableMenu } from "./src/view/tableMenu.ts";
 import { registerLayoutTouch } from "./src/view/layoutTouch.ts";
 import { registerCornerInputGuard } from "./src/view/cornerInput.ts";
 import { calloutImageExtension, registerCalloutImages } from "./src/view/calloutImages.ts";
-import { invalidateMediaSize, setAltCaptions } from "./src/view/layoutView.ts";
+import { invalidateMediaSize, setAltCaptions, setLayoutDisplaySettings } from "./src/view/layoutView.ts";
 import { livePreviewExtension, redrawLayouts, refreshLayoutHighlights } from "./src/view/livePreview.ts";
 import { registerMediaRefresh } from "./src/view/mediaRefresh.ts";
 import { plainMediaDrag } from "./src/view/plainDrag.ts";
@@ -36,16 +36,17 @@ export default class AdjustableMediaPlugin extends Plugin {
     await this.restoreStyles().catch((error: unknown) => {
       console.error("Adjustable Media: could not restore styles.css", error);
     });
-    this.updateLayoutBorderColor(this.settings.layoutBorderColor);
+    this.updateLayoutAppearance();
     this.registerEvent(this.app.workspace.on("window-open", (_workspace, win) => {
-      win.document.body.setCssProps({ "--vml-custom-border-color": this.settings.layoutBorderColor ?? "" });
+      this.applyLayoutAppearance(win.document.body, this.settings);
     }));
-    this.register(() => this.updateLayoutBorderColor(null));
+    this.register(() => this.updateLayoutAppearance(DEFAULT_SETTINGS));
     this.addSettingTab(new VmlSettingTab(this.app, this));
     setRefLanguage(() => this.settings.refLanguage);
     setUiLanguage(() => this.settings.uiLanguage);
     this.drawnAltCaptions = this.settings.altCaptions;
     setAltCaptions(() => this.settings.altCaptions);
+    setLayoutDisplaySettings(this.settings.defaultLayoutAlign, this.settings.mediaLayoutSidePadding);
 
     this.readingView = registerReadingView(this, () => this.settings.showReadingLayoutHighlight);
     registerModeScroll(this);
@@ -108,10 +109,11 @@ export default class AdjustableMediaPlugin extends Plugin {
   }
 
   async saveSettings(): Promise<void> {
-    this.updateLayoutBorderColor(this.settings.layoutBorderColor);
+    this.updateLayoutAppearance();
     refreshLayoutHighlights();
     this.readingView?.refreshHighlights();
-    if (this.drawnAltCaptions !== this.settings.altCaptions) {
+    const displayChanged = setLayoutDisplaySettings(this.settings.defaultLayoutAlign, this.settings.mediaLayoutSidePadding);
+    if (displayChanged || this.drawnAltCaptions !== this.settings.altCaptions) {
       this.drawnAltCaptions = this.settings.altCaptions;
       redrawLayouts();
       this.readingView?.refreshLayouts();
@@ -129,9 +131,16 @@ export default class AdjustableMediaPlugin extends Plugin {
     if (!stylesheet?.size) await adapter.write(path, bundledStyles);
   }
 
-  private updateLayoutBorderColor(color: string | null): void {
+  private updateLayoutAppearance(settings = this.settings): void {
     const bodies = new Set([this.app.workspace.containerEl.ownerDocument.body]);
     this.app.workspace.iterateAllLeaves((leaf) => bodies.add(leaf.view.containerEl.ownerDocument.body));
-    for (const body of bodies) body.setCssProps({ "--vml-custom-border-color": color ?? "" });
+    for (const body of bodies) this.applyLayoutAppearance(body, settings);
+  }
+
+  private applyLayoutAppearance(body: HTMLElement, settings: VmlSettings): void {
+    body.setCssProps({
+      "--vml-custom-border-color": settings.layoutBorderColor ?? "",
+      "--vml-media-layout-side-padding": settings.mediaLayoutSidePadding ? `${settings.mediaLayoutSidePadding}px` : "",
+    });
   }
 }

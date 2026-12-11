@@ -1,17 +1,17 @@
-import type { TextSide, WrapSide } from "../format/v2.ts";
+import type { Align, TextSide, WrapSide } from "../format/v2.ts";
 import { frameOffset, hasTextColumns, isTextOnly, type LayoutModel, type MoveTarget } from "./model.ts";
 
 /** Which edge moves when a block grows, and how far its width changes per pointer pixel. */
-export function frameResizeDirection(model: LayoutModel): number {
+export function frameResizeDirection(model: LayoutModel, defaultAlign: Align = "left"): number {
   if (hasTextColumns(model)) {
     return model.text.left === null ? 1 : model.text.right === null ? -1 : 2;
   }
-  return outerFrameResizeDirection(model);
+  return outerFrameResizeDirection(model, defaultAlign);
 }
 
 /** Scale the width delta by how much of it moves the handle's edge. */
-export function outerFrameResizeDirection(model: LayoutModel): number {
-  const offset = model.wrap === null ? frameOffset(model) : model.wrap === "right" ? 1 : 0;
+export function outerFrameResizeDirection(model: LayoutModel, defaultAlign: Align = "left"): number {
+  const offset = model.wrap === null ? frameOffset(model, defaultAlign) : model.wrap === "right" ? 1 : 0;
   return offset <= 0.5 ? 1 / (1 - offset) : -1 / offset;
 }
 

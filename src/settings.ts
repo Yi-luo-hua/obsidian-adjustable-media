@@ -1,5 +1,6 @@
 import { PluginSettingTab, Setting, type App, type Plugin, type SettingDefinitionItem } from "obsidian";
 
+import type { Align } from "./format/v2.ts";
 import { GuideModal } from "./guide/guideModal.ts";
 import { readGuideRevision } from "./guide/state.ts";
 import type { RefLanguageSetting } from "./view/crossrefView.ts";
@@ -8,10 +9,12 @@ import { t, type UiLanguageSetting } from "./view/messages.ts";
 export interface VmlSettings {
   /** Wrap dropped or pasted media in a layout. Off by default, since it changes the note. */
   autoConvert: boolean;
+  defaultLayoutAlign: Align;
   /** Keep the normal editing frame visible even when the caret is elsewhere. */
   keepLayoutHighlight: boolean;
   showReadingLayoutHighlight: boolean;
   layoutBorderColor: string | null;
+  mediaLayoutSidePadding: number;
   /** The language of the numbers of figures, tables and equations; auto follows Obsidian's. */
   refLanguage: RefLanguageSetting;
   /** The display language of plugin menus and UI; auto follows Obsidian's. */
@@ -24,9 +27,11 @@ export interface VmlSettings {
 
 export const DEFAULT_SETTINGS: VmlSettings = {
   autoConvert: false,
+  defaultLayoutAlign: "left",
   keepLayoutHighlight: false,
   showReadingLayoutHighlight: false,
   layoutBorderColor: null,
+  mediaLayoutSidePadding: 0,
   refLanguage: "auto",
   uiLanguage: "auto",
   altCaptions: false,
@@ -36,6 +41,14 @@ export const DEFAULT_SETTINGS: VmlSettings = {
 
 const REF_LANGUAGES: readonly RefLanguageSetting[] = ["auto", "en", "zh"];
 const UI_LANGUAGES: readonly UiLanguageSetting[] = ["auto", "en", "zh"];
+const LAYOUT_ALIGNS: readonly Align[] = ["left", "center", "right"];
+const MAX_MEDIA_LAYOUT_SIDE_PADDING = 24;
+
+function readMediaLayoutSidePadding(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.max(0, Math.min(MAX_MEDIA_LAYOUT_SIDE_PADDING, Math.round(value)))
+    : DEFAULT_SETTINGS.mediaLayoutSidePadding;
+}
 
 /** Reads only the keys this version knows; anything else in the saved data is dropped. */
 export function readSettings(saved: unknown): VmlSettings {
@@ -44,11 +57,13 @@ export function readSettings(saved: unknown): VmlSettings {
   const uiLanguage = UI_LANGUAGES.find((language) => language === record.uiLanguage);
   return {
     autoConvert: typeof record.autoConvert === "boolean" ? record.autoConvert : DEFAULT_SETTINGS.autoConvert,
+    defaultLayoutAlign: LAYOUT_ALIGNS.find((align) => align === record.defaultLayoutAlign) ?? DEFAULT_SETTINGS.defaultLayoutAlign,
     keepLayoutHighlight: typeof record.keepLayoutHighlight === "boolean" ? record.keepLayoutHighlight : DEFAULT_SETTINGS.keepLayoutHighlight,
     showReadingLayoutHighlight: record.showReadingLayoutHighlight === true,
     layoutBorderColor: typeof record.layoutBorderColor === "string" && /^#[0-9a-f]{6}$/i.test(record.layoutBorderColor)
       ? record.layoutBorderColor
       : null,
+    mediaLayoutSidePadding: readMediaLayoutSidePadding(record.mediaLayoutSidePadding),
     refLanguage: refLanguage ?? DEFAULT_SETTINGS.refLanguage,
     uiLanguage: uiLanguage ?? DEFAULT_SETTINGS.uiLanguage,
     altCaptions: record.altCaptions === true,
@@ -95,6 +110,11 @@ export class VmlSettingTab extends PluginSettingTab {
         control: { type: "toggle", key: "autoConvert", defaultValue: DEFAULT_SETTINGS.autoConvert },
       },
       {
+        name: t("settingDefaultLayoutAlign"),
+        desc: t("settingDefaultLayoutAlignDesc"),
+        control: { type: "dropdown", key: "defaultLayoutAlign", defaultValue: DEFAULT_SETTINGS.defaultLayoutAlign, options: this.layoutAlignOptions() },
+      },
+      {
         name: t("settingRefLanguage"),
         desc: t("settingRefLanguageDesc"),
         control: { type: "dropdown", key: "refLanguage", defaultValue: DEFAULT_SETTINGS.refLanguage, options: this.refLanguageOptions() },
@@ -120,6 +140,14 @@ export class VmlSettingTab extends PluginSettingTab {
         render: (setting) => this.renderLayoutBorderColor(setting),
       },
       {
+        name: t("settingMediaLayoutSidePadding"),
+        desc: t("settingMediaLayoutSidePaddingDesc"),
+        control: {
+          type: "slider", key: "mediaLayoutSidePadding", defaultValue: DEFAULT_SETTINGS.mediaLayoutSidePadding,
+          min: 0, max: MAX_MEDIA_LAYOUT_SIDE_PADDING, step: 1, displayFormat: (value) => `${value} px`,
+        },
+      },
+      {
         name: t("settingOpenGuide"),
         desc: t("settingOpenGuideDesc"),
         render: (setting) => {
@@ -138,7 +166,8 @@ export class VmlSettingTab extends PluginSettingTab {
     if (key === "autoConvert") {
       return this.host.settings.autoConvert;
     }
-    if (key === "keepLayoutHighlight" || key === "showReadingLayoutHighlight" || key === "altCaptions") return this.host.settings[key];
+    if (key === "defaultLayoutAlign" || key === "keepLayoutHighlight" || key === "showReadingLayoutHighlight"
+      || key === "mediaLayoutSidePadding" || key === "altCaptions") return this.host.settings[key];
     return key === "refLanguage" ? this.host.settings.refLanguage : undefined;
   }
 
@@ -158,6 +187,19 @@ export class VmlSettingTab extends PluginSettingTab {
       this.host.settings.autoConvert = value;
       await this.host.saveSettings();
     }
+    if (key === "defaultLayoutAlign") {
+      const align = LAYOUT_ALIGNS.find((candidate) => candidate === value);
+      if (align) {
+        this.host.settings.defaultLayoutAlign = align;
+        await this.host.saveSettings();
+      }
+      return;
+    }
+    if (key === "mediaLayoutSidePadding" && typeof value === "number" && Number.isFinite(value)) {
+      this.host.settings.mediaLayoutSidePadding = readMediaLayoutSidePadding(value);
+      await this.host.saveSettings();
+      return;
+    }
     if ((key === "keepLayoutHighlight" || key === "showReadingLayoutHighlight" || key === "altCaptions") && typeof value === "boolean") {
       this.host.settings[key] = value;
       await this.host.saveSettings();
@@ -175,6 +217,10 @@ export class VmlSettingTab extends PluginSettingTab {
 
   private refLanguageOptions(): Record<RefLanguageSetting, string> {
     return { auto: t("refLanguageAuto"), zh: "中文 (图 1)", en: "English (Figure 1)" };
+  }
+
+  private layoutAlignOptions(): Record<Align, string> {
+    return { left: t("alignLeft"), center: t("alignCenter"), right: t("alignRight") };
   }
 
   private renderLayoutBorderColor(setting: Setting): void {
@@ -240,6 +286,14 @@ export class VmlSettingTab extends PluginSettingTab {
         }));
 
     new Setting(this.containerEl)
+      .setName(t("settingDefaultLayoutAlign"))
+      .setDesc(t("settingDefaultLayoutAlignDesc"))
+      .addDropdown((dropdown) => dropdown
+        .addOptions(this.layoutAlignOptions())
+        .setValue(this.host.settings.defaultLayoutAlign)
+        .onChange(async (value) => { await this.setControlValue("defaultLayoutAlign", value); }));
+
+    new Setting(this.containerEl)
       .setName(t("settingRefLanguage"))
       .setDesc(t("settingRefLanguageDesc"))
       .addDropdown((dropdown) => dropdown
@@ -273,6 +327,14 @@ export class VmlSettingTab extends PluginSettingTab {
     this.renderLayoutBorderColor(new Setting(this.containerEl)
       .setName(t("settingLayoutBorderColor"))
       .setDesc(t("settingLayoutBorderColorDesc")));
+
+    new Setting(this.containerEl)
+      .setName(t("settingMediaLayoutSidePadding"))
+      .setDesc(t("settingMediaLayoutSidePaddingDesc"))
+      .addSlider((slider) => slider
+        .setLimits(0, MAX_MEDIA_LAYOUT_SIDE_PADDING, 1)
+        .setValue(this.host.settings.mediaLayoutSidePadding)
+        .onChange(async (value) => { await this.setControlValue("mediaLayoutSidePadding", value); }));
 
     new Setting(this.containerEl)
       .setName(t("settingOpenGuide"))

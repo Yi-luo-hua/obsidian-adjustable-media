@@ -1,12 +1,17 @@
 .vml-layout {
   --vml-frame-color: var(--vml-custom-border-color, hsl(var(--accent-h), var(--accent-s), var(--accent-l)));
-  /* Content shares the note's horizontal edges in every view; the editing outline takes no width. */
   border: 1.5px solid transparent;
   border-inline-width: 0;
   border-radius: 12px;
   box-sizing: border-box;
   margin: 0.75em 0;
-  padding: 2px 0;
+  padding: 2px var(--vml-media-layout-side-padding, 0px);
+}
+
+/* Align text with the note's edges. */
+.vml-layout--columns,
+.vml-layout--text-only {
+  padding-inline: 0;
 }
 
 .vml-layout--sized {

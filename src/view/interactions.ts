@@ -44,7 +44,7 @@ import { writeBlockEdits, type WriteOptions } from "../layout/writeBack.ts";
 import { CaptionModal } from "./captionModal.ts";
 import { createDragGhost } from "./dragGhost.ts";
 import { copyEmbedText, copyImageBitmap } from "./imageCopy.ts";
-import { altCaptions, applySizing } from "./layoutView.ts";
+import { altCaptions, applySizing, defaultLayoutAlign } from "./layoutView.ts";
 import { resolveMedia } from "./media.ts";
 import { liveMediaUrl } from "./mediaRefresh.ts";
 import { MediaViewer, type ViewerImage } from "./mediaViewer.ts";
@@ -859,9 +859,10 @@ function setUpFrame(root: HTMLElement, context: LayoutContext): void {
   const box = root.querySelector<HTMLElement>(":scope > .vml-layout__media") ?? root;
   // The width handles sit on the edge that moves as the layout grows. A layout floating right, or
   // media with text on their left only, grow to the left; media between two texts grow both ways.
-  const direction = frameResizeDirection(context.model);
+  const align = defaultLayoutAlign();
+  const direction = frameResizeDirection(context.model, align);
   const columns = hasTextColumns(context.model);
-  const outerDirection = outerFrameResizeDirection(context.model);
+  const outerDirection = outerFrameResizeDirection(context.model, align);
   const controls: Array<{ box: HTMLElement; edge: FrameEdge; direction: number }> = columns
     ? [
       { box, edge: "right", direction }, { box, edge: "bottom", direction },
@@ -1121,13 +1122,13 @@ function showItemMenu(
 
   // A narrow layout that stands alone sits on the left, in the middle or on the right.
   if (placeable(context.model)) {
-    const places = [["left", "placeLeft", "align-start-vertical"], ["center", "placeCenter", "align-center-vertical"], ["right", "placeRight", "align-end-vertical"]] as const;
+    const places = [[null, "placeDefault", "settings"], ["left", "placeLeft", "align-start-vertical"], ["center", "placeCenter", "align-center-vertical"], ["right", "placeRight", "align-end-vertical"]] as const;
     for (const [align, label, icon] of places) {
       menu.addItem((entry) => entry
         .setTitle(t(label))
         .setIcon(icon)
         .setSection("vml-place")
-        .setChecked(context.model.frameOffset === null && (context.model.align ?? "left") === align)
+        .setChecked(context.model.frameOffset === null && context.model.align === align)
         .onClick(() => {
           void commitEdits(context.app, context.sourcePath, [planModelEdit(context.block, setTextLayout(context.model, { align }))], context);
         }));

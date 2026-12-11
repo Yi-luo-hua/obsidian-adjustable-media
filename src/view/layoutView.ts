@@ -1,6 +1,6 @@
 import { MarkdownRenderer, type App, type Component } from "obsidian";
 
-import { DEFAULT_COLUMN_GAP, DEFAULT_ROW_HEIGHT, pdfRegion, pdfRegionSize, type CaptionSettings, type TextSide } from "../format/v2.ts";
+import { DEFAULT_COLUMN_GAP, DEFAULT_ROW_HEIGHT, pdfRegion, pdfRegionSize, type Align, type CaptionSettings, type TextSide } from "../format/v2.ts";
 import { effectiveFrameWidth, effectiveWidth, frameOffset, hasTextColumns, isTextOnly, rowOffset, shownCaption, webHeight, type LayoutItem, type LayoutModel, type LayoutRow } from "../layout/model.ts";
 import { multiRowGeometry, normalizeFlexGrows } from "../layout/rowGeometry.ts";
 import { markCaptions, numbered, numberTextNodes, type RefContext } from "./crossrefView.ts";
@@ -67,6 +67,19 @@ const pendingLayouts = new WeakSet<HTMLElement>();
 const failedLayouts = new WeakSet<HTMLElement>();
 
 let altCaptionSetting: () => boolean = () => false;
+let layoutAlign: Align = "left";
+let layoutSidePadding = 0;
+
+export function setLayoutDisplaySettings(align: Align, sidePadding: number): boolean {
+  const changed = layoutAlign !== align || layoutSidePadding !== sidePadding;
+  layoutAlign = align;
+  layoutSidePadding = sidePadding;
+  return changed;
+}
+
+export function defaultLayoutAlign(): Align {
+  return layoutAlign;
+}
 
 export function setAltCaptions(setting: () => boolean): void {
   altCaptionSetting = setting;
@@ -77,10 +90,10 @@ export function altCaptions(): boolean {
   return altCaptionSetting();
 }
 
-/** What layouts are drawn with beyond their source: their numbers and the alt-caption setting. */
+/** What layouts are drawn with beyond their source: numbers and display settings. */
 export function drawnSignature(refs: RefContext | undefined): string {
   const numbers = refs ? `${refs.language} ${refs.index.signature}` : "";
-  return altCaptionSetting() ? `${numbers} alt` : numbers;
+  return numbers + (altCaptionSetting() ? " alt" : "") + ` align:${layoutAlign} padding:${layoutSidePadding}`;
 }
 
 /** Creating the root does not mean its asynchronous Markdown has finished. */
@@ -236,7 +249,7 @@ export function applySizing(root: HTMLElement, model: LayoutModel): void {
   root.setCssProps({ "--vml-media-width": hasTextColumns(model) ? `${(effectiveWidth(model) ?? 0.4) * 100}%` : "" });
   const positioned = width !== null && model.wrap === null;
   root.toggleClass("vml-layout--positioned", positioned);
-  root.setCssProps({ "--vml-frame-offset": positioned ? String(frameOffset(model)) : "" });
+  root.setCssProps({ "--vml-frame-offset": positioned ? String(frameOffset(model, layoutAlign)) : "" });
 
   for (const rowEl of Array.from(root.querySelectorAll<HTMLElement>(".vml-row"))) {
     const row = model.rows[Number(rowEl.dataset.row)];

@@ -318,8 +318,8 @@ export function readTextSize(value: unknown): number | null {
 }
 
 /** Where a layout narrower than its container and not floating sits (top-level `align`); null when unset, invalid or left. */
-export function readBlockAlign(value: unknown): Exclude<Align, "left"> | null {
-  return value === "center" || value === "right" ? value : null;
+export function readBlockAlign(value: unknown): Align | null {
+  return value === "left" || value === "center" || value === "right" ? value : null;
 }
 
 /** The share of the available horizontal space to leave on the left. */

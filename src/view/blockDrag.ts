@@ -10,6 +10,7 @@ import { effectiveFrameWidth, effectiveWidth, frameOffset, hasTextColumns, isTex
 import { blockForMove, isSamePlace, moveGaps, pickGap, placeAboveEarlierFloats, planPlacement, type GapTop, type Placement } from "../layout/placement.ts";
 import { createDragGhost } from "./dragGhost.ts";
 import { DRAG_THRESHOLD, commitEdits, layoutContextOf, swallowNextClick, type LayoutContext } from "./interactions.ts";
+import { defaultLayoutAlign } from "./layoutView.ts";
 import { t } from "./messages.ts";
 import { trackPointer } from "./pointer.ts";
 
@@ -289,7 +290,7 @@ function startMove(view: EditorView, root: HTMLElement, context: LayoutContext, 
   const layout = root.getBoundingClientRect();
   const travel = (root.parentElement?.getBoundingClientRect().width ?? 0) - layout.width;
   const canSlide = model.wrap === null && effectiveFrameWidth(model) !== null && travel > 0;
-  const initialOffset = frameOffset(model);
+  const initialOffset = frameOffset(model, defaultLayoutAlign());
   const ghost = createDragGhost(doc, root.querySelector(".vml-item__media"));
   const indicator = createDropIndicator(doc);
   let drag: "horizontal" | "vertical" | null = null;

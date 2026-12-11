@@ -57,7 +57,7 @@ for (const scenario of [
       "./src/view/layoutTouch.ts": { registerLayoutTouch: () => {} },
       "./src/view/cornerInput.ts": { registerCornerInputGuard: () => {} },
       "./src/view/calloutImages.ts": { calloutImageExtension: () => [], registerCalloutImages: () => {} },
-      "./src/view/layoutView.ts": { invalidateMediaSize: () => {}, setAltCaptions: () => {} },
+      "./src/view/layoutView.ts": { invalidateMediaSize: () => {}, setAltCaptions: () => {}, setLayoutDisplaySettings: () => false },
       "./src/view/livePreview.ts": { livePreviewExtension: () => [], redrawLayouts: () => {}, refreshLayoutHighlights: () => {} },
       "./src/view/mediaRefresh.ts": { registerMediaRefresh: () => { mediaRefreshRegistered += 1; } },
       "./src/view/plainDrag.ts": { plainMediaDrag: () => [] },

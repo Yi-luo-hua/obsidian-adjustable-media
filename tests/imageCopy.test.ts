@@ -1165,7 +1165,7 @@ test("interactions menu exposes vml-copy before vml-move/file-menu, and Ctrl/Cmd
           return true;
         },
       },
-      "./layoutView.ts": { applySizing() {} },
+      "./layoutView.ts": { applySizing() {}, defaultLayoutAlign: () => "left" },
       "./media.ts": {
         resolveMedia: (_app: unknown, embed: format.V2Embed) => (
           embed.target === "hero.png"

@@ -279,13 +279,13 @@ test("the text of a layout flows through columns and lines up as set", () => {
   assert.deepEqual(metaFromModel(model).extra, { width: 0.8, type: "text", cols: 2, gap: 1.5, textAlign: "justify", size: 0.9, align: "center" });
 
   // Defaults are not stored; one column takes the gap along; values are kept in range.
-  const plain = setTextLayout(model, { cols: 1, textAlign: "left", size: 1, align: "left" });
+  const plain = setTextLayout(model, { cols: 1, textAlign: "left", size: 1, align: null });
   assert.deepEqual(metaFromModel(plain).extra, { width: 0.8, type: "text" });
   assert.deepEqual(textLayoutOf(setTextLayout(model, { cols: 9, gap: 20, size: 5 })), { cols: 4, gap: 6, textAlign: "justify", size: 2, align: "center" });
 
   // Invalid values read as unset; columns are for text alone.
-  const odd = modelFromBlock(block(['<!-- vml {"v":2,"cols":1.5,"gap":-1,"textAlign":"top","size":0,"align":"left"} -->', "文字", "<!-- /vml -->"]));
-  assert.deepEqual(textLayoutOf(odd), { cols: 1, gap: null, textAlign: "left", size: 1, align: "left" });
+  const odd = modelFromBlock(block(['<!-- vml {"v":2,"cols":1.5,"gap":-1,"textAlign":"top","size":0,"align":"top"} -->', "文字", "<!-- /vml -->"]));
+  assert.deepEqual(textLayoutOf(odd), { cols: 1, gap: null, textAlign: "left", size: 1, align: null });
   const beside = modelFromBlock(block(["<!-- vml -->", "文字", "![[a.png]]", "<!-- /vml -->"]));
   assert.equal(setTextLayout(beside, { cols: 2 }).cols, null);
 
