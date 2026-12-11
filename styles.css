@@ -1,17 +1,12 @@
 .vml-layout {
   --vml-frame-color: var(--vml-custom-border-color, hsl(var(--accent-h), var(--accent-s), var(--accent-l)));
-  border: 1.5px solid transparent;
+  --vml-frame-stroke: 1.5px;
+  border: var(--vml-frame-stroke) solid transparent;
   border-inline-width: 0;
   border-radius: 12px;
   box-sizing: border-box;
   margin: 0.75em 0;
-  padding: 2px var(--vml-media-layout-side-padding, 0px);
-}
-
-/* Align text with the note's edges. */
-.vml-layout--columns,
-.vml-layout--text-only {
-  padding-inline: 0;
+  padding: 2px 0;
 }
 
 .vml-layout--sized {
@@ -565,14 +560,59 @@
   margin: 0;
 }
 
-/* The glowing frame uses an outline so it does not change layout geometry. */
+.vml-layout__outline {
+  display: none;
+}
+
+@supports (overflow-clip-margin: 48px) {
+  .vml-layout__outline {
+    overflow: clip;
+    /* Leave room for the maximum side offset (24px) and the glow. */
+    overflow-clip-margin: 48px;
+  }
+}
+
 @media screen {
   .vml-live-preview .vml-layout,
   .vml-reading-highlight .vml-layout {
-    outline: 1.5px solid color-mix(in srgb, var(--vml-frame-color) 70%, transparent);
-    box-shadow:
+    --vml-outline-color: color-mix(in srgb, var(--vml-frame-color) 70%, transparent);
+    --vml-outline-glow:
       0 0 0 3px color-mix(in srgb, var(--vml-frame-color) 10%, transparent),
       0 0 14px color-mix(in srgb, var(--vml-frame-color) 30%, transparent);
+    outline: var(--vml-frame-stroke) var(--vml-outline-style, solid) var(--vml-outline-color);
+    box-shadow: var(--vml-outline-glow);
+  }
+
+  /* The outline extends past the layout, within a paint-only margin on the overlay. */
+  .vml-offset-media-outlines :is(.vml-live-preview, .vml-reading-highlight)
+    .vml-layout--side-outline:not(.vml-layout--drop-target) {
+    position: relative;
+    outline-style: none;
+    box-shadow: none;
+  }
+
+  .vml-offset-media-outlines :is(.vml-live-preview, .vml-reading-highlight)
+    .vml-layout--side-outline:not(.vml-layout--drop-target) > .vml-layout__outline {
+    border-radius: inherit;
+    display: block;
+    inset: calc(-1 * var(--vml-frame-stroke)) 0;
+    pointer-events: none;
+    position: absolute;
+  }
+
+  .vml-layout__outline::before {
+    border-radius: inherit;
+    box-shadow: var(--vml-outline-glow);
+    content: "";
+    inset: 0 calc(-1 * var(--vml-outline-side-offset, var(--vml-media-outline-offset)));
+    outline: var(--vml-frame-stroke) var(--vml-outline-style, solid) var(--vml-outline-color);
+    position: absolute;
+    transition: outline-color 120ms ease, box-shadow 120ms ease;
+  }
+
+  /* Leave some of the float's 1.5em margin clear for the text beside it. */
+  .vml-layout--wrap > .vml-layout__outline {
+    --vml-outline-side-offset: min(var(--vml-media-outline-offset), 1em);
   }
 }
 
@@ -583,21 +623,22 @@
 
 .vml-live-preview .vml-layout:hover,
 .vml-live-preview .vml-layout--resizing {
-  outline-color: color-mix(in srgb, var(--vml-frame-color) 90%, transparent);
-  box-shadow:
+  --vml-outline-color: color-mix(in srgb, var(--vml-frame-color) 90%, transparent);
+  --vml-outline-glow:
     0 0 0 3px color-mix(in srgb, var(--vml-frame-color) 14%, transparent),
     0 0 18px color-mix(in srgb, var(--vml-frame-color) 40%, transparent);
 }
 
 .vml-live-preview .vml-layout--readonly {
-  outline: 1.5px dashed var(--background-modifier-border);
-  box-shadow: none;
+  --vml-outline-color: var(--background-modifier-border);
+  --vml-outline-glow: none;
+  --vml-outline-style: dashed;
 }
 
 .vml-live-preview .vml-layout.vml-layout--drop-target {
   background-color: color-mix(in srgb, var(--vml-frame-color) 6%, transparent);
-  outline-color: var(--vml-custom-border-color, var(--interactive-accent));
-  box-shadow:
+  --vml-outline-color: var(--vml-custom-border-color, var(--interactive-accent));
+  --vml-outline-glow:
     0 0 0 4px color-mix(in srgb, var(--vml-frame-color) 25%, transparent),
     0 0 24px color-mix(in srgb, var(--vml-frame-color) 55%, transparent);
 }
@@ -2397,13 +2438,13 @@ body.vml-is-dragging * {
 
 /* Hiding the editing outline keeps layout geometry and hover handles unchanged. */
 .vml-cursor-highlights .vml-live-preview:not(.vml-cursor-in-block) .vml-layout:not(:hover):not(.vml-layout--drop-target) {
-  outline-color: transparent;
-  box-shadow: none;
+  --vml-outline-color: transparent;
+  --vml-outline-glow: none;
 }
 
 .vml-cursor-highlights .vml-cursor-in-block .vml-layout {
-  outline-color: color-mix(in srgb, var(--vml-frame-color) 70%, transparent);
-  box-shadow:
+  --vml-outline-color: color-mix(in srgb, var(--vml-frame-color) 70%, transparent);
+  --vml-outline-glow:
     0 0 0 3px color-mix(in srgb, var(--vml-frame-color) 10%, transparent),
     0 0 14px color-mix(in srgb, var(--vml-frame-color) 30%, transparent);
 }

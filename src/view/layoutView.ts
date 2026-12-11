@@ -68,12 +68,10 @@ const failedLayouts = new WeakSet<HTMLElement>();
 
 let altCaptionSetting: () => boolean = () => false;
 let layoutAlign: Align = "left";
-let layoutSidePadding = 0;
 
-export function setLayoutDisplaySettings(align: Align, sidePadding: number): boolean {
-  const changed = layoutAlign !== align || layoutSidePadding !== sidePadding;
+export function setDefaultLayoutAlign(align: Align): boolean {
+  const changed = layoutAlign !== align;
   layoutAlign = align;
-  layoutSidePadding = sidePadding;
   return changed;
 }
 
@@ -93,7 +91,7 @@ export function altCaptions(): boolean {
 /** What layouts are drawn with beyond their source: numbers and display settings. */
 export function drawnSignature(refs: RefContext | undefined): string {
   const numbers = refs ? `${refs.language} ${refs.index.signature}` : "";
-  return numbers + (altCaptionSetting() ? " alt" : "") + ` align:${layoutAlign} padding:${layoutSidePadding}`;
+  return numbers + (altCaptionSetting() ? " alt" : "") + ` align:${layoutAlign}`;
 }
 
 /** Creating the root does not mean its asynchronous Markdown has finished. */
@@ -142,8 +140,10 @@ export function renderLayout(container: HTMLElement, options: LayoutViewOptions)
     root.addClass("vml-layout--wrap", `vml-layout--wrap-${model.wrap}`);
   }
   const columns = hasTextColumns(model);
+  const sideOutline = !options.staticExport && !columns && model.rows.length > 0;
   root.toggleClass("vml-layout--columns", columns);
   root.toggleClass("vml-layout--text-only", isTextOnly(model));
+  if (sideOutline) root.addClass("vml-layout--side-outline");
   if (columns && model.valign !== null) {
     root.addClass(`vml-layout--valign-${model.valign}`);
   }
@@ -179,6 +179,7 @@ export function renderLayout(container: HTMLElement, options: LayoutViewOptions)
     root.addClass("vml-layout--captioned");
     renderCaption(root, "vml-layout__caption", model.caption, options);
   }
+  if (sideOutline) root.createDiv({ cls: "vml-layout__outline", attr: { "aria-hidden": "true" } });
   applySizing(root, model);
   renderTasks?.push(...tasks);
   if (tasks.length > 0) {

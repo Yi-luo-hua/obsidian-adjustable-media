@@ -10,7 +10,7 @@ import { registerTableMenu } from "./src/view/tableMenu.ts";
 import { registerLayoutTouch } from "./src/view/layoutTouch.ts";
 import { registerCornerInputGuard } from "./src/view/cornerInput.ts";
 import { calloutImageExtension, registerCalloutImages } from "./src/view/calloutImages.ts";
-import { invalidateMediaSize, setAltCaptions, setLayoutDisplaySettings } from "./src/view/layoutView.ts";
+import { invalidateMediaSize, setAltCaptions, setDefaultLayoutAlign } from "./src/view/layoutView.ts";
 import { livePreviewExtension, redrawLayouts, refreshLayoutHighlights } from "./src/view/livePreview.ts";
 import { registerMediaRefresh } from "./src/view/mediaRefresh.ts";
 import { plainMediaDrag } from "./src/view/plainDrag.ts";
@@ -46,7 +46,7 @@ export default class AdjustableMediaPlugin extends Plugin {
     setUiLanguage(() => this.settings.uiLanguage);
     this.drawnAltCaptions = this.settings.altCaptions;
     setAltCaptions(() => this.settings.altCaptions);
-    setLayoutDisplaySettings(this.settings.defaultLayoutAlign, this.settings.mediaLayoutSidePadding);
+    setDefaultLayoutAlign(this.settings.defaultLayoutAlign);
 
     this.readingView = registerReadingView(this, () => this.settings.showReadingLayoutHighlight);
     registerModeScroll(this);
@@ -112,8 +112,8 @@ export default class AdjustableMediaPlugin extends Plugin {
     this.updateLayoutAppearance();
     refreshLayoutHighlights();
     this.readingView?.refreshHighlights();
-    const displayChanged = setLayoutDisplaySettings(this.settings.defaultLayoutAlign, this.settings.mediaLayoutSidePadding);
-    if (displayChanged || this.drawnAltCaptions !== this.settings.altCaptions) {
+    const alignmentChanged = setDefaultLayoutAlign(this.settings.defaultLayoutAlign);
+    if (alignmentChanged || this.drawnAltCaptions !== this.settings.altCaptions) {
       this.drawnAltCaptions = this.settings.altCaptions;
       redrawLayouts();
       this.readingView?.refreshLayouts();
@@ -138,9 +138,11 @@ export default class AdjustableMediaPlugin extends Plugin {
   }
 
   private applyLayoutAppearance(body: HTMLElement, settings: VmlSettings): void {
+    const offset = settings.mediaLayoutSidePadding;
+    body.toggleClass("vml-offset-media-outlines", offset > 0);
     body.setCssProps({
       "--vml-custom-border-color": settings.layoutBorderColor ?? "",
-      "--vml-media-layout-side-padding": settings.mediaLayoutSidePadding ? `${settings.mediaLayoutSidePadding}px` : "",
+      "--vml-media-outline-offset": offset > 0 ? `${offset}px` : "",
     });
   }
 }

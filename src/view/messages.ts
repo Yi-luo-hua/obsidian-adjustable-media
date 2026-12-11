@@ -523,8 +523,8 @@ const MESSAGES = {
     en: "Media layout side padding",
   },
   settingMediaLayoutSidePaddingDesc: {
-    zh: "调节纯媒体布局左右边框内各自的留白。0 px 保持贴边样式。",
-    en: "Adjust the gap inside each side of a media-only layout. Set to 0 px for a flush fit.",
+    zh: "调节纯媒体布局高亮边框向左右两侧伸出的距离。0 px 使用原始边框位置。",
+    en: "Extend the highlight on each side of a media-only layout. Set to 0 px for the original border position.",
   },
   settingRefLanguageDesc: {
     zh: "图注、表注和引用（@fig:名字、@tbl:名字、@eq:名字）显示成“图 1”还是“Figure 1”。改动后重新打开笔记生效。",
