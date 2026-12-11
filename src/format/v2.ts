@@ -115,6 +115,8 @@ export const MIN_ROW_HEIGHT = 80;
 export const MAX_ROW_HEIGHT = 900;
 export const MAX_EMBEDS_PER_ROW = 4;
 export const MIN_BLOCK_WIDTH = 0.2;
+/** Smallest positive single-row width at the opener's three-decimal precision. */
+export const MIN_SINGLE_WIDTH = 0.001;
 /** Width of a wrapped layout that sets none: text needs room beside it. */
 export const DEFAULT_WRAP_WIDTH = 0.4;
 /** A wrapped layout leaves at least a fifth of the width to the text. */
@@ -255,7 +257,7 @@ export function readRowMeta(meta: V2RowMeta, embedCount: number): RowSettings {
   return {
     height: height === null ? null : clamp(Math.round(height), MIN_ROW_HEIGHT, MAX_ROW_HEIGHT),
     widths: positiveNumbers(meta.widths, embedCount),
-    width: embedCount === 1 && width !== null && width >= 0.1 && width <= 1 ? width : null,
+    width: embedCount === 1 && width !== null && width >= MIN_SINGLE_WIDTH && width <= 1 ? width : null,
     align: embedCount === 1 && isAlign(meta.align) ? meta.align : null,
     offset: embedCount === 1 ? readOffset(meta.offset) : null,
     captions: captionList(meta.captions, embedCount),
@@ -317,7 +319,7 @@ export function readTextSize(value: unknown): number | null {
   return size !== null && size >= MIN_TEXT_SIZE && size <= MAX_TEXT_SIZE && size !== 1 ? size : null;
 }
 
-/** Where a layout narrower than its container and not floating sits (top-level `align`); null when unset, invalid or left. */
+/** Where a narrow, non-floating layout sits (top-level `align`); null follows the plugin setting. */
 export function readBlockAlign(value: unknown): Align | null {
   return value === "left" || value === "center" || value === "right" ? value : null;
 }

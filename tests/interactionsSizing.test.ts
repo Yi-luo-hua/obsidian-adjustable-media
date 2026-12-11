@@ -103,6 +103,10 @@ class MockElement {
     return this.appendTag(tag, options);
   }
 
+  createSvg(tag: string, options?: { cls?: string; attr?: Record<string, string> }): MockElement {
+    return this.createEl(tag, options);
+  }
+
   appendTag(tag: string, options?: { cls?: string; attr?: Record<string, string>; text?: string }): MockElement {
     const child = new MockElement(this.ownerDocument, tag, options?.cls);
     child.parentElement = this;
@@ -392,6 +396,30 @@ test("single-image resize starts from the displayed image rather than its captio
   const saved = format.findV2Blocks([latestOpener()!, embed, "<!-- /vml -->"])[0];
   assert.deepEqual(saved.meta.rows[0], { width: 0.184, align: "left", captions: ["A long caption"], future: 550 });
   assert.equal(saved.rows[0].embeds[0].raw, embed);
+});
+
+test("a single image below ten percent of its row resizes and saves from its displayed width", async () => {
+  const { mount, latestOpener } = await createInteractionsHarness();
+  const embed = "![[small.png|60]]";
+  const scene = mount(['<!-- vml {"rows":[{"align":"left"}]} -->', embed, "<!-- /vml -->"]);
+  const row = scene.root.querySelector(".vml-row")!;
+  const item = row.querySelector(".vml-item")!;
+  const handle = item.querySelector(".vml-item__width-handle")!;
+  row.setRect(1000, 40);
+  item.setRect(60, 40);
+  item.querySelector(".vml-item__media")!.setRect(60, 40);
+
+  handle.dispatch("pointerdown", pointerEvent(50, 35));
+  scene.doc.dispatch("pointermove", pointerEvent(54, 35));
+  assert.equal(item.props["--vml-item-width"], "6.4%");
+  scene.doc.dispatch("pointermove", pointerEvent(46, 35));
+  assert.ok(Math.abs(parseFloat(item.props["--vml-item-width"]) - 5.6) < 1e-8);
+  scene.doc.dispatch("pointerup", pointerEvent(46, 35));
+  await flushMicrotasks();
+
+  const resized = model.modelFromBlock(format.findV2Blocks([latestOpener()!, embed, "<!-- /vml -->"])[0]);
+  assert.equal(resized.rows[0].width, 0.056);
+  assert.equal(resized.rows[0].items[0].embed.raw, embed);
 });
 
 test("auto captions render embed descriptions as text even when Markdown rendering is available", async () => {

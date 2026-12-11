@@ -10,6 +10,7 @@ import {
   MAX_TEXT_COLUMNS,
   MAX_TEXT_SIZE,
   MIN_ROW_HEIGHT,
+  MIN_SINGLE_WIDTH,
   MIN_TEXT_SIZE,
   hasTextColumns as blockHasTextColumns,
   isRemoteTarget,
@@ -717,7 +718,7 @@ function clampHeight(height: number): number {
 }
 
 function clampSingleWidth(width: number): number {
-  return Math.min(1, Math.max(0.1, width));
+  return Math.min(1, Math.max(MIN_SINGLE_WIDTH, width));
 }
 
 function round(value: number): number {

@@ -774,6 +774,7 @@ class MockElement {
   getBoundingClientRect(): RectStub { return this.rect; }
   createDiv(options?: { cls?: string; attr?: Record<string, string>; text?: string }): MockElement { return this.appendTag("div", options); }
   createEl(tag: string, options?: { cls?: string; attr?: Record<string, string>; text?: string }): MockElement { return this.appendTag(tag, options); }
+  createSvg(tag: string, options?: { cls?: string; attr?: Record<string, string> }): MockElement { return this.createEl(tag, options); }
   appendTag(tag: string, options?: { cls?: string; attr?: Record<string, string>; text?: string }): MockElement {
     const child = new MockElement(this.ownerDocument, tag, options?.cls);
     child.parentElement = this;

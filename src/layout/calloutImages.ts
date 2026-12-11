@@ -19,6 +19,7 @@ export interface CalloutImages {
 
 const QUOTE = /^((?: {0,3}>[ \t]?)+)(.*)$/;
 const CALLOUT = /^\[![^\]]+\][+-]?(?:\s|$)/;
+const MIN_CALLOUT_IMAGE_WIDTH = 0.1;
 
 /** Explicitly quoted Callouts. Nested Callouts stay in their outer source range and DOM order. */
 export function calloutImages(lines: readonly string[]): CalloutImages[] {
@@ -54,10 +55,11 @@ export function calloutImages(lines: readonly string[]): CalloutImages[] {
           && block.meta.version !== 3 && block.closeLine === block.openLine + 2
           && block.rows.length === 1 && block.rows[0].embeds.length === 1
           && parts[block.openLine][1] === parts[line][1] && parts[block.closeLine][1] === parts[line][1];
+        const width = own ? readRowMeta(block.meta.rows[0] ?? {}, 1).width : null;
         images.push({ embed, line: from + line, prefix: parts[line][1], block,
           editable: single?.length === 1 && !/^[ \t]/.test(text)
             && (layoutStack.length === 0 || (layoutStack.length === 1 && own && block.openLine === layoutStack[0] && isEditable(block))),
-          width: own ? readRowMeta(block.meta.rows[0] ?? {}, 1).width : null });
+          width: width !== null && width >= MIN_CALLOUT_IMAGE_WIDTH ? width : null });
       }
     });
     result.push({ from, lines: raw, images });
@@ -69,7 +71,7 @@ export function calloutImages(lines: readonly string[]): CalloutImages[] {
 /** Only settings comments change; the complete quoted embed line is preserved verbatim. */
 export function planCalloutImageWidth(source: CalloutImages, image: CalloutImage, width: number): BlockEdit | null {
   if (!image.editable || !Number.isFinite(width)) return null;
-  width = Math.round(Math.max(0.1, Math.min(1, width)) * 1000) / 1000;
+  width = Math.round(Math.max(MIN_CALLOUT_IMAGE_WIDTH, Math.min(1, width)) * 1000) / 1000;
   if (width === image.width) return null;
   const line = image.line - source.from;
   const opener = serializeOpener(image.block

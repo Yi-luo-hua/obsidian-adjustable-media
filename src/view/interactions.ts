@@ -1,6 +1,6 @@
 import { Menu, Notice, TFile, setIcon, type App } from "obsidian";
 
-import { MAX_ROW_HEIGHT, MIN_BLOCK_WIDTH, MIN_ROW_HEIGHT, type TextSide, type V2Block } from "../format/v2.ts";
+import { MAX_ROW_HEIGHT, MIN_BLOCK_WIDTH, MIN_ROW_HEIGHT, MIN_SINGLE_WIDTH, type TextSide, type V2Block } from "../format/v2.ts";
 import { isEditable, planAddMediaToTextBlock, planDetachTextColumn, planModelEdit, planMoveOut, planSwapTextSides, planUnwrap, type BlockEdit, type EditFailureReason, type LinesAround } from "../layout/edits.ts";
 import { dropTarget, frameResizeDirection, outerFrameResizeDirection, positionOffset, resizePair, swapTextTarget, textBlockDropSide, weightsFromWidths, type ItemBox, type RowBox, type TextColumnBox } from "../layout/geometry.ts";
 import { MULTI_ROW_GAP, resizeProportionedPair } from "../layout/rowGeometry.ts";
@@ -662,7 +662,7 @@ function setUpWidthHandle(rowEl: HTMLElement, itemEl: HTMLElement, row: number, 
     trackPointer(handle, event, {
       onMove(move) {
         const delta = (move.clientX - event.clientX) * factor;
-        const width = Math.min(rowWidth, Math.max(rowWidth * 0.1, startWidth + delta));
+        const width = Math.min(rowWidth, Math.max(rowWidth * MIN_SINGLE_WIDTH, startWidth + delta));
         if (delta === 0 || width === startWidth) {
           if (fraction !== null) restore();
           fraction = null;

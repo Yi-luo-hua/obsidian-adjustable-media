@@ -179,7 +179,10 @@ export function renderLayout(container: HTMLElement, options: LayoutViewOptions)
     root.addClass("vml-layout--captioned");
     renderCaption(root, "vml-layout__caption", model.caption, options);
   }
-  if (sideOutline) root.createDiv({ cls: "vml-layout__outline", attr: { "aria-hidden": "true" } });
+  if (sideOutline) {
+    const outline = root.createSvg("svg", { cls: "vml-layout__outline", attr: { "aria-hidden": "true" } });
+    outline.createSvg("rect");
+  }
   applySizing(root, model);
   renderTasks?.push(...tasks);
   if (tasks.length > 0) {

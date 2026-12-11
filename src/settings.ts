@@ -14,6 +14,7 @@ export interface VmlSettings {
   keepLayoutHighlight: boolean;
   showReadingLayoutHighlight: boolean;
   layoutBorderColor: string | null;
+  /** Extra space outside each side of the highlight, in CSS pixels. */
   mediaLayoutSidePadding: number;
   /** The language of the numbers of figures, tables and equations; auto follows Obsidian's. */
   refLanguage: RefLanguageSetting;
