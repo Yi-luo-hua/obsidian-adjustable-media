@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep single-image resizing smooth when a long caption is present. The resize handle follows the image corner, and the caption wraps to the image width.
+
 - Choose the default alignment of narrow, non-floating layouts in the plugin settings. Layouts with a saved position continue to use it.
 - Extend the highlight around each side of media layouts with **Media layout side padding**. The default is 0 px, and the setting leaves media sizes and paragraph spacing intact ([#65](https://github.com/Yi-luo-hua/obsidian-adjustable-media/issues/65)).
 

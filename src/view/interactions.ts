@@ -628,6 +628,10 @@ function setUpRow(rowEl: HTMLElement, row: number, context: LayoutContext): void
   itemEls.slice(0, -1).forEach((itemEl, index) => setUpColumnHandle(itemEls, itemEl, index, row, context));
 }
 
+function singleMediaWidth(itemEl: HTMLElement): number {
+  return itemEl.querySelector<HTMLElement>(":scope > .vml-item__media")?.getBoundingClientRect().width || itemEl.getBoundingClientRect().width;
+}
+
 function setUpWidthHandle(rowEl: HTMLElement, itemEl: HTMLElement, row: number, offset: number, context: LayoutContext): void {
   const handle = itemEl.createDiv({ cls: "vml-handle vml-item__width-handle", attr: { "aria-label": t("resizeWidth"), role: "separator" } });
   // As the width changes, the free space shrinks on both sides in the ratio of the position: the
@@ -644,31 +648,40 @@ function setUpWidthHandle(rowEl: HTMLElement, itemEl: HTMLElement, row: number, 
     event.preventDefault();
     event.stopPropagation();
     const rowWidth = rowEl.getBoundingClientRect().width;
-    const startWidth = itemEl.getBoundingClientRect().width;
+    const startWidth = singleMediaWidth(itemEl);
+    if (!(rowWidth > 0 && startWidth > 0)) return;
     const startWidthProp = itemEl.style.getPropertyValue("--vml-item-width");
     const wasSized = itemEl.hasClass("vml-item--sized");
-    let fraction = startWidth / rowWidth;
-    let moved = false;
+    const restore = (): void => {
+      itemEl.setCssProps({ "--vml-item-width": startWidthProp });
+      itemEl.toggleClass("vml-item--sized", wasSized);
+    };
+    let fraction: number | null = null;
     handle.addClass("is-active");
 
     trackPointer(handle, event, {
       onMove(move) {
-        moved = true;
-        fraction = Math.min(1, Math.max(0.1, (startWidth + (move.clientX - event.clientX) * factor) / rowWidth));
+        const delta = (move.clientX - event.clientX) * factor;
+        const width = Math.min(rowWidth, Math.max(rowWidth * 0.1, startWidth + delta));
+        if (delta === 0 || width === startWidth) {
+          if (fraction !== null) restore();
+          fraction = null;
+          return;
+        }
+        fraction = width / rowWidth;
         itemEl.addClass("vml-item--sized");
         itemEl.setCssProps({ "--vml-item-width": `${fraction * 100}%` });
       },
       onEnd() {
         handle.removeClass("is-active");
-        // A click without a drag must not write anything.
-        if (moved) {
-          void commitEdits(context.app, context.sourcePath, [planModelEdit(context.block, setSingleWidth(context.model, row, round(fraction)))], context);
+        if (fraction !== null) {
+          void commitEdits(context.app, context.sourcePath, [planModelEdit(context.block, setSingleWidth(context.model, row, round(fraction)))], context)
+            .then(changed => { if (!changed) restore(); });
         }
       },
       onCancel() {
         handle.removeClass("is-active");
-        itemEl.setCssProps({ "--vml-item-width": startWidthProp });
-        itemEl.toggleClass("vml-item--sized", wasSized);
+        restore();
       },
     });
   });
@@ -907,7 +920,7 @@ function resizeBlock(root: HTMLElement, box: HTMLElement, handle: HTMLElement, e
     const rowEl = rowEls.find((el) => Number(el.dataset.row) === index);
     const itemEl = rowEl?.querySelector<HTMLElement>(".vml-item");
     const rowWidth = rowEl?.getBoundingClientRect().width ?? 0;
-    return row.items.length === 1 && itemEl && rowWidth > 0 ? itemEl.getBoundingClientRect().width / rowWidth : null;
+    return row.items.length === 1 && itemEl && rowWidth > 0 ? singleMediaWidth(itemEl) / rowWidth : null;
   });
   const renderedRowHeights = context.model.rows.map((row, index) => {
     if (row.items.length <= 1) return null;

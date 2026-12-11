@@ -482,6 +482,7 @@ function renderItem(rowEl: HTMLElement, row: LayoutRow, item: LayoutItem, index:
     const size: Record<string, string> = known ? { width: String(known.width), height: String(known.height) } : {};
     let el: HTMLImageElement | HTMLVideoElement;
     if (item.embed.kind === "image") {
+      itemEl.addClass("vml-item--image");
       const img = mediaHost.createEl("img", {
         cls: "vml-item__media",
         attr: { alt: item.embed.alt || item.embed.target, draggable: "false", src: displayUrl, ...size },

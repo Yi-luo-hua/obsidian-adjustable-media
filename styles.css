@@ -724,6 +724,16 @@
   max-width: 100%;
 }
 
+.vml-row--single > .vml-item--image {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* A long caption wraps at the image width instead of setting the grid's intrinsic width. */
+.vml-row--single > .vml-item--image > .vml-item__caption {
+  contain: inline-size;
+}
+
 .vml-item--sized {
   width: var(--vml-item-width);
 }
@@ -1371,6 +1381,10 @@ body.vml-is-dragging * {
   height: 14px;
   right: 4px;
   width: 14px;
+}
+
+.vml-row--single > .vml-item--image > .vml-item__width-handle {
+  grid-area: 1 / 1 / 2 / 2;
 }
 
 .vml-item__width-handle--left {

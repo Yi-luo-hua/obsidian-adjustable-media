@@ -348,6 +348,52 @@ async function flushMicrotasks(): Promise<void> {
   }
 }
 
+test("single-image resize starts from the displayed image rather than its caption width", async () => {
+  const { mount, commits, latestOpener, setWriteResult } = await createInteractionsHarness();
+  const opener = '<!-- vml {"v":2,"rows":[{"align":"left","captions":["A long caption"],"future":550}]} -->';
+  const embed = "![[small.png]]";
+  const scene = mount([opener, embed, "<!-- /vml -->"], { "small.png": { w: 180, h: 120 } });
+  const row = scene.root.querySelector(".vml-row")!;
+  const item = row.querySelector(".vml-item")!;
+  const media = item.querySelector(".vml-item__media")!;
+  const handle = item.querySelector(".vml-item__width-handle")!;
+  row.setRect(1000, 150);
+  item.setRect(650, 150);
+  media.setRect(180, 120);
+  assert.ok(item.hasClass("vml-item--image"));
+
+  handle.dispatch("pointerdown", pointerEvent(170, 110));
+  scene.doc.dispatch("pointermove", pointerEvent(174, 110));
+  assert.ok(Math.abs(parseFloat(item.props["--vml-item-width"]) - 18.4) < 1e-8);
+  scene.doc.dispatch("pointermove", pointerEvent(170, 115));
+  scene.doc.dispatch("pointerup", pointerEvent(170, 115));
+  assert.equal(commits.length, 0);
+  assert.equal(item.hasClass("vml-item--sized"), false);
+
+  handle.dispatch("pointerdown", pointerEvent(170, 110));
+  scene.doc.dispatch("pointermove", pointerEvent(174, 110));
+  scene.doc.dispatch("pointercancel", pointerEvent(174, 110));
+  assert.equal(commits.length, 0);
+  assert.equal(item.props["--vml-item-width"], "");
+
+  setWriteResult({ ok: false, reason: "not-found" });
+  handle.dispatch("pointerdown", pointerEvent(170, 110));
+  scene.doc.dispatch("pointermove", pointerEvent(174, 110));
+  scene.doc.dispatch("pointerup", pointerEvent(174, 110));
+  await flushMicrotasks();
+  assert.equal(item.hasClass("vml-item--sized"), false);
+
+  setWriteResult({ ok: true });
+  handle.dispatch("pointerdown", pointerEvent(170, 110));
+  scene.doc.dispatch("pointermove", pointerEvent(174, 110));
+  scene.doc.dispatch("pointerup", pointerEvent(174, 110));
+  await flushMicrotasks();
+  assert.equal(commits.length, 2);
+  const saved = format.findV2Blocks([latestOpener()!, embed, "<!-- /vml -->"])[0];
+  assert.deepEqual(saved.meta.rows[0], { width: 0.184, align: "left", captions: ["A long caption"], future: 550 });
+  assert.equal(saved.rows[0].embeds[0].raw, embed);
+});
+
 test("auto captions render embed descriptions as text even when Markdown rendering is available", async () => {
   const { layoutView } = await createInteractionsHarness();
   layoutView.setAltCaptions(() => true);
