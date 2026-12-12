@@ -47,6 +47,27 @@ test("a full last row spills into a new row with the same height", () => {
   ]);
 });
 
+test("a smaller append limit leaves existing rows intact and carries their height into the next row", () => {
+  const row = "![[1.png]] ![[2.png]] ![[3.png]]";
+  const lines = ['<!-- vml {"v":2,"rows":[{"height":300,"captions":["a",null,null]}]} -->', row, "<!-- /vml -->", "![[4.png]]"];
+  const change = planWrap(lines, [3], { mergeWithPrevious: true, appendLimit: 2 });
+  assert.deepEqual(change?.replacement, [
+    '<!-- vml {"v":2,"rows":[{"height":300,"captions":["a",null,null]},{"height":300}]} -->',
+    row, "![[4.png]]", "<!-- /vml -->",
+  ]);
+});
+
+test("the append limit does not split batches, videos, manual wraps or separate layouts", () => {
+  const lines = ["<!-- vml -->", "![[1.png]]", "<!-- /vml -->"];
+  const options = { mergeWithPrevious: true, appendLimit: 1 };
+  const batch = "![[2.png]] ![[3.png]]";
+  for (const raw of [batch, "![[video.mp4]]"]) {
+    assert.deepEqual(planWrap([...lines, raw], [3], options)?.replacement, [lines[0], lines[1] + " " + raw, lines[2]]);
+  }
+  assert.deepEqual(planWrap([batch], [0], { ...options, mergeWithPrevious: false })?.replacement, [lines[0], batch, lines[2]]);
+  assert.equal(planWrap([...lines, "![[2.png]]"], [3], { ...options, mergeSingleImageWithPrevious: false })?.from, 3);
+});
+
 test("a block above with unreadable settings is left alone; the new lines get their own block", () => {
   const lines = ['<!-- vml {"v":3} -->', "![[a.png]]", "<!-- /vml -->", "", "![[b.png]]"];
 

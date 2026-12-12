@@ -1,4 +1,4 @@
-import { findV2Blocks, hasSideText, isTextBlock, markMediaRow, readEmbedRow, readMediaEmbeds, readStandaloneWebFrame, serializeBlock, serializeRow, MAX_EMBEDS_PER_ROW, type V2Block, type V2Meta } from "../format/v2.ts";
+import { findV2Blocks, hasSideText, isTextBlock, markMediaRow, readEmbedRow, readMediaEmbeds, readStandaloneWebFrame, serializeBlock, serializeRow, DEFAULT_EMBEDS_PER_ROW, type V2Block, type V2Meta } from "../format/v2.ts";
 import { planWrap, singleImageMeta, type SingleImageDefaults } from "../input/insertion.ts";
 import { isEditable, planMergeTextAndMedia, wrapLines, type BlockEdit, type LineChange } from "../layout/edits.ts";
 import { metaFromModel, modelFromBlock, rowEmbeds } from "../layout/model.ts";
@@ -89,7 +89,7 @@ export function planWrapSelection(lines: readonly string[], fromLine: number, to
         const model = modelFromBlock(block), items = model.rows.flatMap(row => row.items);
         const prototype = model.rows[0];
         model.rows = [];
-        for (let index = 0; index < items.length; index += MAX_EMBEDS_PER_ROW) model.rows.push({ ...prototype, items: items.slice(index, index + MAX_EMBEDS_PER_ROW) });
+        for (let index = 0; index < items.length; index += DEFAULT_EMBEDS_PER_ROW) model.rows.push({ ...prototype, items: items.slice(index, index + DEFAULT_EMBEDS_PER_ROW) });
         return { from: first, to: last, replacement: serializeBlock(metaFromModel(model), rowEmbeds(model)) };
       }
       return { from: first, to: last, replacement };

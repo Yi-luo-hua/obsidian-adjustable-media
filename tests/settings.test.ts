@@ -107,6 +107,28 @@ test("alt captions default off and a saved choice survives", async () => {
   }
 });
 
+test("the consecutive image limit defaults to four and saves the selected dropdown value", async () => {
+  const settings = await mockedModule<typeof import("../src/settings.ts")>(new URL("../src/settings.ts", import.meta.url), {
+    obsidian: { PluginSettingTab: class {}, Setting: class {} },
+    "./format/v2.ts": format, "./guide/guideModal.ts": {}, "./guide/state.ts": { readGuideRevision }, "./view/messages.ts": { t: (key: string) => key },
+  });
+  for (const invalid of [undefined, 0, 9, -1, 1.5, true, "invalid"]) {
+    assert.equal(settings.readSettings({ autoConvertAppendLimit: invalid }).autoConvertAppendLimit, 4);
+  }
+  const host = { settings: settings.readSettings({}), saved: "", async saveSettings() { this.saved = JSON.stringify(this.settings); } };
+  const tab = new settings.VmlSettingTab({} as never, host as never);
+  const def = tab.getSettingDefinitions().find(d => "name" in d && d.name === "settingAutoConvertAppendLimit");
+  assert.ok(def && "control" in def && def.control?.type === "dropdown");
+  const choices = ["1", "2", "3", "4", "5", "6", "7", "8"];
+  assert.deepEqual(Object.keys(def.control.options), choices);
+  assert.equal(tab.getControlValue("autoConvertAppendLimit"), "4");
+  for (const n of choices) {
+    await tab.setControlValue("autoConvertAppendLimit", n);
+    assert.equal(tab.getControlValue("autoConvertAppendLimit"), n);
+    assert.equal(settings.readSettings(JSON.parse(host.saved)).autoConvertAppendLimit, Number(n));
+  }
+});
+
 test("single-image settings validate saved values and commit the width field at the right time", async () => {
   const settings = await mockedModule<typeof import("../src/settings.ts")>(new URL("../src/settings.ts", import.meta.url), {
     obsidian: { PluginSettingTab: class {}, Setting: class {} },

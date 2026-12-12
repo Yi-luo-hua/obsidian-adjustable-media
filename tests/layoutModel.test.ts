@@ -156,12 +156,25 @@ test("a layout caption saves in the opening comment independently of item captio
   assert.equal(metaFromModel(setBlockCaption(restored, { ...caption, text: " " })).extra.caption, undefined);
 });
 
-test("a row never holds more than four items", () => {
+test("ordinary dragging keeps the default four-item row limit", () => {
   const layout = model(["<!-- vml -->", "![[a.png]] ![[b.png]] ![[c.png]] ![[d.png]]", "![[e.png]]", "<!-- /vml -->"]);
   const moved = moveItem(setRowHeight(layout, 0, 300), { row: 1, index: 0 }, { kind: "beside", position: { row: 0, index: 0 }, side: "before" });
 
   assert.deepEqual(names(moved), [["e.png", "a.png", "b.png", "c.png"], ["d.png"]]);
   assert.deepEqual(metaFromModel(moved).rows.map((row) => row.height), [300, 300]);
+});
+
+test("a wide image row survives reordering, other row edits and serialization", () => {
+  const wide = Array.from({ length: 8 }, (_, i) => `![[${i}.png]]`).join(" ");
+  const layout = model(["<!-- vml -->", wide, "![[a.png]]", "<!-- /vml -->"]);
+  const reordered = moveItem(layout, { row: 0, index: 7 }, { kind: "beside", position: { row: 0, index: 0 }, side: "before" });
+  assert.deepEqual(names(reordered)[0], ["7.png", "0.png", "1.png", "2.png", "3.png", "4.png", "5.png", "6.png"]);
+  const changed = insertItem(reordered, layout.rows[0].items[0], { kind: "beside", position: { row: 1, index: 0 }, side: "after" });
+  assert.deepEqual(changed.rows.map(row => row.items.length), [8, 2]);
+  const restored = model(serializeBlock(metaFromModel(changed), rowEmbeds(changed)));
+  assert.deepEqual(names(restored), names(changed));
+  const overflow = moveItem(restored, { row: 1, index: 0 }, { kind: "beside", position: { row: 0, index: 7 }, side: "after" });
+  assert.deepEqual(overflow.rows.map(row => row.items.length), [8, 1, 1]);
 });
 
 test("removing an item returns its embed and drops the emptied row", () => {

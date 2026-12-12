@@ -58,7 +58,12 @@ function pastedImageLines(tr: Transaction): number[] {
  * layout right above them. Typing, undo and everything else in the note are never touched.
  * Off by default (setting).
  */
-export function autoConvert(plugin: Plugin, options: () => { enabled: boolean; mergeSingleImageWithPrevious: boolean; defaults: SingleImageDefaults }): Extension {
+export function autoConvert(plugin: Plugin, options: () => {
+  enabled: boolean;
+  mergeSingleImageWithPrevious: boolean;
+  appendLimit: number;
+  defaults: SingleImageDefaults;
+}): Extension {
   const pending = new Map<string, Pending>();
   let unloaded = false;
   const fileOf = (view: EditorView) => {
@@ -131,7 +136,7 @@ export function autoConvert(plugin: Plugin, options: () => { enabled: boolean; m
 
   const wrap = (view: EditorView, path: string, lineNumbers: number[],
     pasteScroll?: ReturnType<EditorView["scrollSnapshot"]>): void => {
-    const { enabled, mergeSingleImageWithPrevious, defaults } = options();
+    const { enabled, mergeSingleImageWithPrevious, appendLimit, defaults } = options();
     if (!enabled) {
       return;
     }
@@ -139,7 +144,7 @@ export function autoConvert(plugin: Plugin, options: () => { enabled: boolean; m
     const file = fileOf(view);
     if (file?.path !== path) return;
     const lines = view.state.doc.toString().split("\n");
-    const change = planWrap(lines, lineNumbers, { mergeWithPrevious: true, mergeSingleImageWithPrevious, defaults });
+    const change = planWrap(lines, lineNumbers, { mergeWithPrevious: true, mergeSingleImageWithPrevious, appendLimit, defaults });
     if (!change) {
       return;
     }

@@ -1,7 +1,7 @@
 import {
   DEFAULT_ROW_HEIGHT,
   DEFAULT_WRAP_WIDTH,
-  MAX_EMBEDS_PER_ROW,
+  DEFAULT_EMBEDS_PER_ROW,
   MAX_ROW_HEIGHT,
   MAX_WRAP_SKIP,
   MAX_WRAP_WIDTH,
@@ -328,6 +328,7 @@ export function moveItem(model: LayoutModel, source: ItemPosition, target: MoveT
       return model;
     }
 
+    const capacity = Math.max(DEFAULT_EMBEDS_PER_ROW, targetRow.items.length);
     sourceRow.items.splice(source.index, 1);
     let index = target.position.index;
     if (targetRow === sourceRow && source.index < index) {
@@ -335,7 +336,7 @@ export function moveItem(model: LayoutModel, source: ItemPosition, target: MoveT
     }
     // A weight only means something relative to its own row.
     const moved = targetRow === sourceRow ? item : { ...item, weight: averageWeight(targetRow) };
-    targetRow.items.splice(index + (target.side === "after" ? 1 : 0), 0, moved);
+    insertBeside(rows, target.position.row, index + (target.side === "after" ? 1 : 0), moved, capacity);
   } else {
     const alreadyAlone = sourceRow.items.length === 1
       && (target.beforeRow === source.row || target.beforeRow === source.row + 1);
@@ -348,7 +349,7 @@ export function moveItem(model: LayoutModel, source: ItemPosition, target: MoveT
     rows.splice(beforeRow, 0, { ...rowLike(sourceRow), items: [{ ...item, weight: null }] });
   }
 
-  return { ...model, rows: rebalance(rows.filter((row) => row.items.length > 0)) };
+  return { ...model, rows: rows.filter((row) => row.items.length > 0) };
 }
 
 /** Takes an item out of the layout; the caller decides where it goes next. */
@@ -362,7 +363,7 @@ export function removeItem(model: LayoutModel, position: ItemPosition): { model:
 }
 
 /** Adds an item taken from another layout or from a plain line, e.g. one dragged in. */
-export function insertItem(model: LayoutModel, item: LayoutItem, target: MoveTarget): LayoutModel {
+export function insertItem(model: LayoutModel, item: LayoutItem, target: MoveTarget, limit = DEFAULT_EMBEDS_PER_ROW): LayoutModel {
   const rows = cloneRows(model.rows);
 
   if (target.kind === "beside") {
@@ -371,7 +372,8 @@ export function insertItem(model: LayoutModel, item: LayoutItem, target: MoveTar
       return model;
     }
     const inserted = { ...item, weight: averageWeight(targetRow) };
-    targetRow.items.splice(target.position.index + (target.side === "after" ? 1 : 0), 0, inserted);
+    const capacity = Math.max(limit, targetRow.items.length);
+    insertBeside(rows, target.position.row, target.position.index + (target.side === "after" ? 1 : 0), inserted, capacity);
   } else {
     const beforeRow = Math.min(Math.max(target.beforeRow, 0), rows.length);
     rows.splice(beforeRow, 0, {
@@ -386,7 +388,7 @@ export function insertItem(model: LayoutModel, item: LayoutItem, target: MoveTar
     });
   }
 
-  return { ...model, rows: rebalance(rows) };
+  return { ...model, rows };
 }
 
 export function setRowHeight(model: LayoutModel, rowIndex: number, height: number): LayoutModel {
@@ -712,24 +714,17 @@ export function setBlockCaption(model: LayoutModel, caption: CaptionSettings): L
   return { ...model, caption: text ? { ...caption, text } : null };
 }
 
-/** Splits rows with more than MAX_EMBEDS_PER_ROW items; the extra rows keep the row's height. */
-function rebalance(rows: LayoutRow[]): LayoutRow[] {
-  return rows.flatMap((row) => {
-    if (row.items.length > 1) row.maxWidthPx = null;
-    if (row.items.length <= MAX_EMBEDS_PER_ROW) {
-      return [row];
-    }
-
-    const chunks: LayoutRow[] = [];
-    for (let start = 0; start < row.items.length; start += MAX_EMBEDS_PER_ROW) {
-      const items = row.items.slice(start, start + MAX_EMBEDS_PER_ROW);
-      chunks.push(start === 0 ? { ...row, items } : { ...rowLike(row), items });
-    }
-    return chunks;
-  });
+/** Only the receiving row can grow. Keep wider rows intact when editing another row. */
+function insertBeside(rows: LayoutRow[], index: number, at: number, item: LayoutItem, capacity: number): void {
+  const row = rows[index];
+  row.items.splice(at, 0, item);
+  row.maxWidthPx = null;
+  if (row.items.length > capacity) {
+    rows.splice(index + 1, 0, { ...rowLike(row), items: row.items.splice(capacity) });
+  }
 }
 
-function rowLike(row: LayoutRow): LayoutRow {
+export function rowLike(row: LayoutRow): LayoutRow {
   return { items: [], height: row.height, width: null, maxWidthPx: null, align: null, offset: null, captionAlign: row.captionAlign, extra: {} };
 }
 

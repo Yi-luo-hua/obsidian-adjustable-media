@@ -478,6 +478,14 @@ const MESSAGES = {
     zh: "开启自动转换后，关闭此选项可让每次粘贴或拖入的单张图片独立成块。多张图片或视频仍可追加到上方布局。",
     en: "With automatic conversion on, turn this off to give each single image you paste or drop its own layout. Groups of images and videos can still join the layout above.",
   },
+  settingAutoConvertAppendLimit: {
+    zh: "连续追加时每行图片上限",
+    en: "Maximum images per row when appending",
+  },
+  settingAutoConvertAppendLimitDesc: {
+    zh: "逐张粘贴或拖入图片时，达到上限后在同一布局块内另起一行。每行可选 1～8 张，默认 4 张。已有行和批量插入不受影响。",
+    en: "When you paste or drop one image at a time, start a new row in the same layout after this many images. Choose 1–8 images per row (default 4). Existing rows and batch inserts stay unchanged.",
+  },
   settingDefaultImageAlign: {
     zh: "默认单图对齐",
     en: "Default single-image alignment",

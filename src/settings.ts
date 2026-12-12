@@ -1,6 +1,6 @@
 import { PluginSettingTab, Setting, type App, type Plugin, type SettingDefinitionItem } from "obsidian";
 
-import { MIN_IMAGE_MAX_WIDTH, MAX_IMAGE_MAX_WIDTH, isAlign, type Align } from "./format/v2.ts";
+import { DEFAULT_EMBEDS_PER_ROW, MAX_APPENDED_IMAGES_PER_ROW, MIN_IMAGE_MAX_WIDTH, MAX_IMAGE_MAX_WIDTH, isAlign, type Align } from "./format/v2.ts";
 import { GuideModal } from "./guide/guideModal.ts";
 import { readGuideRevision } from "./guide/state.ts";
 import type { RefLanguageSetting } from "./view/crossrefView.ts";
@@ -11,6 +11,7 @@ export interface VmlSettings {
   autoConvert: boolean;
   defaultLayoutAlign: Align;
   autoConvertAppend: boolean;
+  autoConvertAppendLimit: number;
   defaultImageAlign: Align;
   defaultImageMaxWidth: number | null;
   /** Keep the normal editing frame visible even when the caret is elsewhere. */
@@ -33,6 +34,7 @@ export const DEFAULT_SETTINGS: VmlSettings = {
   autoConvert: false,
   defaultLayoutAlign: "left",
   autoConvertAppend: true,
+  autoConvertAppendLimit: DEFAULT_EMBEDS_PER_ROW,
   defaultImageAlign: "center",
   defaultImageMaxWidth: null,
   keepLayoutHighlight: false,
@@ -49,6 +51,8 @@ export const DEFAULT_SETTINGS: VmlSettings = {
 const REF_LANGUAGES: readonly RefLanguageSetting[] = ["auto", "en", "zh"];
 const UI_LANGUAGES: readonly UiLanguageSetting[] = ["auto", "en", "zh"];
 const MAX_MEDIA_LAYOUT_SIDE_PADDING = 24;
+const APPEND_LIMITS = Array.from({ length: MAX_APPENDED_IMAGES_PER_ROW }, (_, index) => index + 1);
+const APPEND_LIMIT_OPTIONS = Object.fromEntries(APPEND_LIMITS.map(n => [n, String(n)]));
 
 function readMediaLayoutSidePadding(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value)
@@ -71,6 +75,7 @@ export function readSettings(saved: unknown): VmlSettings {
     autoConvert: typeof record.autoConvert === "boolean" ? record.autoConvert : DEFAULT_SETTINGS.autoConvert,
     defaultLayoutAlign: isAlign(record.defaultLayoutAlign) ? record.defaultLayoutAlign : DEFAULT_SETTINGS.defaultLayoutAlign,
     autoConvertAppend: typeof record.autoConvertAppend === "boolean" ? record.autoConvertAppend : DEFAULT_SETTINGS.autoConvertAppend,
+    autoConvertAppendLimit: APPEND_LIMITS.find(n => n === record.autoConvertAppendLimit) ?? DEFAULT_SETTINGS.autoConvertAppendLimit,
     defaultImageAlign: isAlign(record.defaultImageAlign) ? record.defaultImageAlign : DEFAULT_SETTINGS.defaultImageAlign,
     defaultImageMaxWidth: normalizeDefaultImageMaxWidth(record.defaultImageMaxWidth),
     keepLayoutHighlight: typeof record.keepLayoutHighlight === "boolean" ? record.keepLayoutHighlight : DEFAULT_SETTINGS.keepLayoutHighlight,
@@ -128,6 +133,11 @@ export class VmlSettingTab extends PluginSettingTab {
         name: t("settingAutoConvertAppend"),
         desc: t("settingAutoConvertAppendDesc"),
         control: { type: "toggle", key: "autoConvertAppend", defaultValue: DEFAULT_SETTINGS.autoConvertAppend },
+      },
+      {
+        name: t("settingAutoConvertAppendLimit"),
+        desc: t("settingAutoConvertAppendLimitDesc"),
+        control: { type: "dropdown", key: "autoConvertAppendLimit", options: APPEND_LIMIT_OPTIONS, defaultValue: String(DEFAULT_SETTINGS.autoConvertAppendLimit) },
       },
       {
         name: t("settingDefaultImageAlign"),
@@ -190,6 +200,7 @@ export class VmlSettingTab extends PluginSettingTab {
   }
 
   override getControlValue(key: string): unknown {
+    if (key === "autoConvertAppendLimit") return String(this.host.settings.autoConvertAppendLimit);
     if (key === "uiLanguage") {
       return this.host.settings.uiLanguage;
     }
@@ -211,6 +222,13 @@ export class VmlSettingTab extends PluginSettingTab {
         tab.update?.();
         tab.display?.();
       }
+      return;
+    }
+    if (key === "autoConvertAppendLimit") {
+      const limit = APPEND_LIMITS.find(n => String(n) === value || n === value);
+      if (limit === undefined || limit === this.host.settings.autoConvertAppendLimit) return;
+      this.host.settings.autoConvertAppendLimit = limit;
+      await this.host.saveSettings();
       return;
     }
     if (key === "defaultImageMaxWidth") {
@@ -339,6 +357,11 @@ export class VmlSettingTab extends PluginSettingTab {
       .setName(t("settingAutoConvertAppend")).setDesc(t("settingAutoConvertAppendDesc"))
       .addToggle(toggle => toggle.setValue(this.host.settings.autoConvertAppend)
         .onChange(value => this.setControlValue("autoConvertAppend", value)));
+
+    new Setting(this.containerEl)
+      .setName(t("settingAutoConvertAppendLimit")).setDesc(t("settingAutoConvertAppendLimitDesc"))
+      .addDropdown(dropdown => dropdown.addOptions(APPEND_LIMIT_OPTIONS).setValue(String(this.host.settings.autoConvertAppendLimit))
+        .onChange(value => this.setControlValue("autoConvertAppendLimit", value)));
 
     new Setting(this.containerEl)
       .setName(t("settingDefaultImageAlign")).setDesc(t("settingDefaultImageAlignDesc"))

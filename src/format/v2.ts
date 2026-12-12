@@ -117,7 +117,8 @@ export const MAX_IMAGE_MAX_WIDTH = 4000;
 
 export const MIN_ROW_HEIGHT = 80;
 export const MAX_ROW_HEIGHT = 900;
-export const MAX_EMBEDS_PER_ROW = 4;
+export const DEFAULT_EMBEDS_PER_ROW = 4;
+export const MAX_APPENDED_IMAGES_PER_ROW = 8;
 export const MIN_BLOCK_WIDTH = 0.2;
 /** Smallest positive single-row width at the opener's three-decimal precision. */
 export const MIN_SINGLE_WIDTH = 0.001;

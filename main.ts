@@ -60,7 +60,12 @@ export default class AdjustableMediaPlugin extends Plugin {
       plainMediaDrag(this.app),
       plainWebEmbeds(this.app),
       calloutImageExtension(this.app),
-      autoConvert(this, () => ({ enabled: this.settings.autoConvert, mergeSingleImageWithPrevious: this.settings.autoConvertAppend, defaults: imageDefaults() })),
+      autoConvert(this, () => ({
+        enabled: this.settings.autoConvert,
+        mergeSingleImageWithPrevious: this.settings.autoConvertAppend,
+        appendLimit: this.settings.autoConvertAppendLimit,
+        defaults: imageDefaults(),
+      })),
     ]);
     registerImageMenu(this, imageDefaults);
     registerTableMenu(this);

@@ -2,6 +2,7 @@
 
 ## 2.1.0 - 2026-12-12
 
+- Choose **Maximum images per row when appending** to fit 1–8 images per row (default 4). When pasting or dropping one image at a time, the next image starts a new row in the same layout. Existing rows stay intact.
 - With automatic conversion enabled, pasting image embeds on their own lines now creates or joins a layout. Inline images and text mixed with images stay unchanged.
 - Set the alignment and maximum width of new single-image layouts. Small images stay at their original size and explicit embed widths take priority. The frame starts at the displayed image width and stays in place when you shrink the image. Turn off **Append consecutive single images** to keep pasted or dropped images separate. Use **Reset embed size** to clear manual sizing ([#64](https://github.com/Yi-luo-hua/obsidian-adjustable-media/issues/64)).
 - Choose the default alignment of narrow, non-floating layouts in the plugin settings. Layouts with a saved position continue to use it.

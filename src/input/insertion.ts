@@ -1,6 +1,6 @@
-import { MAX_EMBEDS_PER_ROW, blockWrap, findV2Blocks, hasSideText, readEmbedRow, serializeBlock, type Align, type V2RowMeta, type V2Block, type V2Embed, type V2Meta } from "../format/v2.ts";
+import { DEFAULT_EMBEDS_PER_ROW, blockWrap, findV2Blocks, hasSideText, readEmbedRow, serializeBlock, type Align, type V2RowMeta, type V2Block, type V2Embed, type V2Meta } from "../format/v2.ts";
 import { isEditable, type LineChange } from "../layout/edits.ts";
-import { insertItem, metaFromModel, modelFromBlock, rowEmbeds, type LayoutModel } from "../layout/model.ts";
+import { insertItem, metaFromModel, modelFromBlock, rowEmbeds, rowLike, type LayoutModel } from "../layout/model.ts";
 import { scanMarkdownContainers, scanMarkdownLines } from "../markdown/lineContext.ts";
 
 export interface SingleImageDefaults {
@@ -8,11 +8,19 @@ export interface SingleImageDefaults {
   maxWidthPx: number | null;
 }
 
+function imageRowDefaults(embed: V2Embed, defaults: SingleImageDefaults) {
+  return {
+    align: defaults.align === "center" ? null : defaults.align,
+    maxWidthPx: embed.nativeWidth === null ? defaults.maxWidthPx : null,
+  };
+}
+
 export function singleImageMeta(embed: V2Embed, defaults?: SingleImageDefaults): V2Meta | undefined {
   if (embed.kind !== "image" || !defaults) return undefined;
+  const { align, maxWidthPx } = imageRowDefaults(embed, defaults);
   const meta: V2RowMeta = {};
-  if (defaults.align !== "center") meta.align = defaults.align;
-  if (defaults.maxWidthPx != null && embed.nativeWidth === null) meta.maxWidthPx = defaults.maxWidthPx;
+  if (align !== null) meta.align = align;
+  if (maxWidthPx !== null) meta.maxWidthPx = maxWidthPx;
   return { rows: [meta], extra: { imageFrame: true, align: defaults.align } };
 }
 
@@ -20,6 +28,8 @@ export interface WrapOptions {
   /** Join an editable block that ends right above the lines, with only blank lines in between. */
   mergeWithPrevious: boolean;
   mergeSingleImageWithPrevious?: boolean;
+  /** Only consecutive single images use this limit. Batches keep the standard layout rules. */
+  appendLimit?: number;
   defaults?: SingleImageDefaults;
 }
 
@@ -71,13 +81,14 @@ export function planWrap(lines: readonly string[], lineNumbers: readonly number[
   const previous = options.mergeWithPrevious && !(singleImage && options.mergeSingleImageWithPrevious === false)
     ? editableBlockRightAbove(blocks, lines, first) : null;
   if (previous) {
-    const model = embeds.reduce(appendItem, modelFromBlock(previous));
+    const model = embeds.reduce((current, embed) => appendItem(current, embed, singleImage ? options : undefined),
+      modelFromBlock(previous));
     return { from: previous.openLine, to: last, replacement: serializeBlock(metaFromModel(model), rowEmbeds(model)) };
   }
 
   const rows: V2Embed[][] = [];
-  for (let start = 0; start < embeds.length; start += MAX_EMBEDS_PER_ROW) {
-    rows.push(embeds.slice(start, start + MAX_EMBEDS_PER_ROW));
+  for (let start = 0; start < embeds.length; start += DEFAULT_EMBEDS_PER_ROW) {
+    rows.push(embeds.slice(start, start + DEFAULT_EMBEDS_PER_ROW));
   }
   const image = singleImage ? singleImageMeta(embeds[0], options.defaults) : undefined;
   const meta: V2Meta = embeds.some(embed => embed.kind === "web")
@@ -103,14 +114,20 @@ function editableBlockRightAbove(blocks: readonly V2Block[], lines: readonly str
 }
 
 /** Adds an embed after the last item; a full last row spills into a new row. */
-function appendItem(model: LayoutModel, embed: V2Embed): LayoutModel {
+function appendItem(model: LayoutModel, embed: V2Embed, single?: WrapOptions): LayoutModel {
   const item = { embed, weight: null, caption: null };
   const lastRow = model.rows.length - 1;
   const lastIndex = (model.rows[lastRow]?.items.length ?? 0) - 1;
   if (lastRow < 0 || lastIndex < 0) {
     return insertItem(model, item, { kind: "newRow", beforeRow: model.rows.length });
   }
-  return insertItem(model, item, { kind: "beside", position: { row: lastRow, index: lastIndex }, side: "after" });
+  const limit = single?.appendLimit ?? DEFAULT_EMBEDS_PER_ROW;
+  // Single-image rows keep their alignment and size when the next image starts another row.
+  if (limit === 1) {
+    const defaults = single?.defaults ? imageRowDefaults(embed, single.defaults) : {};
+    return { ...model, rows: [...model.rows, { ...rowLike(model.rows[lastRow]), ...defaults, items: [item] }] };
+  }
+  return insertItem(model, item, { kind: "beside", position: { row: lastRow, index: lastIndex }, side: "after" }, limit);
 }
 
 function stripCarriageReturn(line: string): string {

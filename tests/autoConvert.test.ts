@@ -12,7 +12,7 @@ import { mockedModule } from "./support/mockedModule.ts";
 
 const viewport = StateEffect.define<number>({ map: (pos, changes) => changes.mapPos(pos) });
 
-async function harness(initial = "", cursor = initial.length, append = false) {
+async function harness(initial = "", cursor = initial.length, append = false, appendLimit = 4) {
   let enabled = true;
   let unload: () => void;
   const field = StateField.define({ create: () => ({ file: { path: "test.md" } }), update: value => value });
@@ -53,7 +53,7 @@ async function harness(initial = "", cursor = initial.length, append = false) {
     } },
   );
   autoConvert({ register(cleanup: () => void) { unload = cleanup; } } as never, () => ({
-    enabled, mergeSingleImageWithPrevious: append, defaults: { align: "left", maxWidthPx: 550 },
+    enabled, mergeSingleImageWithPrevious: append, appendLimit, defaults: { align: "left", maxWidthPx: 550 },
   }));
   function insert(text: string, userEvent?: string) {
     const tr = view.state.update(view.state.replaceSelection(text), { userEvent });
@@ -167,6 +167,35 @@ test("image-only Markdown pastes respect widths, batches and consecutive appendi
   pasteText("![[a.png]]\n\n![b](https://example.org/b.jpg)\n");
   await Promise.resolve();
   assert.equal(view.state.doc.toString(), "<!-- vml -->\n![[a.png]] ![b](https://example.org/b.jpg)\n<!-- /vml -->\n");
+});
+
+test("consecutive screenshots and image links wrap at the selected limit in the same block", async () => {
+  for (const [limit, expected] of [
+    [1, [1, 1, 1, 1, 1, 1, 1, 1, 1]], [2, [2, 2, 2, 2, 1]], [3, [3, 3, 3]], [4, [4, 4, 1]],
+    [5, [5, 4]], [6, [6, 3]], [7, [7, 2]], [8, [8, 1]],
+  ] as const) {
+    const { view, paste, insert, pasteText } = await harness("", 0, true, limit);
+    const images = Array.from({ length: 9 }, (_, i) => `![[image ${i}.png]]`);
+    for (const [i, raw] of images.entries()) {
+      if (i % 2) pasteText(raw);
+      else {
+        paste({ clipboardData: { files: [{ name: "image.png", type: "image/png" }] } }, view);
+        insert(raw);
+      }
+      await Promise.resolve();
+    }
+    const text = view.state.doc.toString();
+    const blocks = format.findV2Blocks(text.split("\n"));
+    assert.equal(blocks.length, 1);
+    assert.deepEqual(blocks[0].rows.map(row => row.embeds.length), expected);
+    assert.deepEqual(blocks[0].rows.flatMap(row => row.embeds.map(embed => embed.raw)), images);
+    if (limit === 1) assert.ok(blocks[0].meta.rows.every(row => row.maxWidthPx === 550 && row.align === "left"));
+    const target = () => ({ state: view.state, dispatch: (tr: Transaction) => { view.state = tr.state; } });
+    assert.ok(undo(target()));
+    assert.ok(view.state.doc.toString().endsWith("<!-- /vml -->\n" + images[8]));
+    assert.ok(redo(target()));
+    assert.equal(view.state.doc.toString(), text);
+  }
 });
 
 test("consecutive image pastes keep the viewport from before the temporary embed scroll", async () => {
