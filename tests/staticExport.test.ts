@@ -195,6 +195,10 @@ class ExportDom {
     return this.appendChild(el);
   }
 
+  createSvg(tag: string, options?: { cls?: string; attr?: Record<string, string> }): ExportDom {
+    return this.createEl(tag, options);
+  }
+
   createEl(tag: string, opts?: { cls?: string; attr?: Record<string, string>; text?: string }): ExportDom {
     return this.makeChild(tag, opts);
   }

@@ -115,6 +115,10 @@ class DomNode {
     return this.appendTag("div", options);
   }
 
+  createSvg(tag: string, options?: { cls?: string; attr?: Record<string, string> }): DomNode {
+    return this.createEl(tag, options);
+  }
+
   createEl(tag: string, options?: { cls?: string; attr?: Record<string, string>; text?: string }): DomNode {
     return this.appendTag(tag, options);
   }

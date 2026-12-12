@@ -873,6 +873,7 @@ async function createViewHarness() {
     "../layout/placement.ts": placementMod,
     "./dragGhost.ts": { createDragGhost: () => ({ move() {}, hide() {}, remove() {} }) },
     "./interactions.ts": interactions,
+    "./layoutView.ts": layoutView,
     "./messages.ts": { t: (key: string) => key },
     "./pointer.ts": pointerMod,
   }, { window: { setTimeout } });

@@ -170,6 +170,9 @@ async function diagramHarness(render = () => Promise.resolve()) {
     events: string[] = [];
     dispatchEvent(event: Event): boolean { this.events.push(event.type); return true; }
     constructor(cls = "") { this.classes = new Set(cls.split(" ")); elements.push(this); }
+    createSvg(_tag: string, options?: { cls?: string; attr?: Record<string, string> }): ElementStub {
+      return this.createDiv(options);
+    }
     createDiv(options?: { cls?: string; attr?: Record<string, string> }) {
       const child = new ElementStub(options?.cls);
       child.parentElement = this;
@@ -315,6 +318,10 @@ async function mediaLayoutHarness(resolved: Record<string, string | null>) {
     createDiv(options?: { cls?: string; attr?: Record<string, string>; text?: string }): MediaElementStub {
       return this.appendTag("div", options);
     }
+    createSvg(tag: string, options?: { cls?: string; attr?: Record<string, string> }): MediaElementStub {
+      return this.createEl(tag, options);
+    }
+
     createEl(tag: string, options?: { cls?: string; attr?: Record<string, string>; text?: string }): MediaElementStub {
       return this.appendTag(tag, options);
     }

@@ -1,6 +1,6 @@
 import { MarkdownRenderer, type App, type Component } from "obsidian";
 
-import { DEFAULT_COLUMN_GAP, DEFAULT_ROW_HEIGHT, pdfRegion, pdfRegionSize, type CaptionSettings, type TextSide } from "../format/v2.ts";
+import { DEFAULT_COLUMN_GAP, DEFAULT_ROW_HEIGHT, pdfRegion, pdfRegionSize, type Align, type CaptionSettings, type TextSide } from "../format/v2.ts";
 import { effectiveFrameWidth, effectiveWidth, frameOffset, hasTextColumns, isTextOnly, rowOffset, shownCaption, webHeight, type LayoutItem, type LayoutModel, type LayoutRow } from "../layout/model.ts";
 import { multiRowGeometry, normalizeFlexGrows } from "../layout/rowGeometry.ts";
 import { markCaptions, numbered, numberTextNodes, type RefContext } from "./crossrefView.ts";
@@ -67,6 +67,17 @@ const pendingLayouts = new WeakSet<HTMLElement>();
 const failedLayouts = new WeakSet<HTMLElement>();
 
 let altCaptionSetting: () => boolean = () => false;
+let layoutAlign: Align = "left";
+
+export function setDefaultLayoutAlign(align: Align): boolean {
+  const changed = layoutAlign !== align;
+  layoutAlign = align;
+  return changed;
+}
+
+export function defaultLayoutAlign(): Align {
+  return layoutAlign;
+}
 
 export function setAltCaptions(setting: () => boolean): void {
   altCaptionSetting = setting;
@@ -77,10 +88,10 @@ export function altCaptions(): boolean {
   return altCaptionSetting();
 }
 
-/** What layouts are drawn with beyond their source: their numbers and the alt-caption setting. */
+/** What layouts are drawn with beyond their source: numbers and display settings. */
 export function drawnSignature(refs: RefContext | undefined): string {
   const numbers = refs ? `${refs.language} ${refs.index.signature}` : "";
-  return altCaptionSetting() ? `${numbers} alt` : numbers;
+  return numbers + (altCaptionSetting() ? " alt" : "") + ` align:${layoutAlign}`;
 }
 
 /** Creating the root does not mean its asynchronous Markdown has finished. */
@@ -129,8 +140,10 @@ export function renderLayout(container: HTMLElement, options: LayoutViewOptions)
     root.addClass("vml-layout--wrap", `vml-layout--wrap-${model.wrap}`);
   }
   const columns = hasTextColumns(model);
+  const sideOutline = !options.staticExport && !columns && model.rows.length > 0;
   root.toggleClass("vml-layout--columns", columns);
   root.toggleClass("vml-layout--text-only", isTextOnly(model));
+  if (sideOutline) root.addClass("vml-layout--side-outline");
   if (columns && model.valign !== null) {
     root.addClass(`vml-layout--valign-${model.valign}`);
   }
@@ -165,6 +178,10 @@ export function renderLayout(container: HTMLElement, options: LayoutViewOptions)
   if (model.caption && model.rows.length > 0) {
     root.addClass("vml-layout--captioned");
     renderCaption(root, "vml-layout__caption", model.caption, options);
+  }
+  if (sideOutline) {
+    const outline = root.createSvg("svg", { cls: "vml-layout__outline", attr: { "aria-hidden": "true" } });
+    outline.createSvg("rect");
   }
   applySizing(root, model);
   renderTasks?.push(...tasks);
@@ -236,7 +253,7 @@ export function applySizing(root: HTMLElement, model: LayoutModel): void {
   root.setCssProps({ "--vml-media-width": hasTextColumns(model) ? `${(effectiveWidth(model) ?? 0.4) * 100}%` : "" });
   const positioned = width !== null && model.wrap === null;
   root.toggleClass("vml-layout--positioned", positioned);
-  root.setCssProps({ "--vml-frame-offset": positioned ? String(frameOffset(model)) : "" });
+  root.setCssProps({ "--vml-frame-offset": positioned ? String(frameOffset(model, layoutAlign)) : "" });
 
   for (const rowEl of Array.from(root.querySelectorAll<HTMLElement>(".vml-row"))) {
     const row = model.rows[Number(rowEl.dataset.row)];
@@ -468,6 +485,7 @@ function renderItem(rowEl: HTMLElement, row: LayoutRow, item: LayoutItem, index:
     const size: Record<string, string> = known ? { width: String(known.width), height: String(known.height) } : {};
     let el: HTMLImageElement | HTMLVideoElement;
     if (item.embed.kind === "image") {
+      itemEl.addClass("vml-item--image");
       const img = mediaHost.createEl("img", {
         cls: "vml-item__media",
         attr: { alt: item.embed.alt || item.embed.target, draggable: "false", src: displayUrl, ...size },

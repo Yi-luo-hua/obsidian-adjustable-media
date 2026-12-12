@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { findV2Blocks, serializeOpener } from "../src/format/v2.ts";
-import { positionOffset } from "../src/layout/geometry.ts";
+import { frameResizeDirection, outerFrameResizeDirection, positionOffset } from "../src/layout/geometry.ts";
 import {
   keepSingleSizes,
   metaFromModel,
@@ -105,11 +105,29 @@ test("moving a whole frame writes only its opener and keeps the row's independen
   assert.equal(frameOffset(setTextLayout(reread, { ...textLayoutOf(reread), size: 1.5 })), 0.327);
   assert.equal(setTextLayout(reread, { align: "center" }).frameOffset, null);
 
-  for (const [offset, align] of [[-0.1, null], [0.5, "center"], [1.1, "right"]] as const) {
+  for (const [offset, align] of [[-0.1, "left"], [0.5, "center"], [1.1, "right"]] as const) {
     const placed = setFramePosition(reread, offset);
     assert.equal(placed.align, align);
     assert.equal(placed.frameOffset, null);
   }
+});
+
+test("layout defaults apply to unsaved positions and drive the resize edge", () => {
+  const layout = model(['<!-- vml {"v":2,"width":0.6} -->', "![[a.png]]", "<!-- /vml -->"]);
+  assert.equal(frameOffset(layout), 0);
+  assert.equal(frameOffset(layout, "center"), 0.5);
+  assert.equal(frameResizeDirection(layout, "center"), 2);
+  assert.equal(outerFrameResizeDirection(layout, "right"), -1);
+  assert.equal(outerFrameResizeDirection({ ...layout, wrap: "left" }, "right"), 1);
+
+  const explicitLeft = setFramePosition(layout, 0);
+  const stored = serializeOpener(metaFromModel(explicitLeft));
+  const reread = model([stored, "![[a.png]]", "<!-- /vml -->"]);
+  assert.equal(frameOffset(reread, "center"), 0);
+  assert.equal(frameOffset(setFramePosition(layout, 0.25), "center"), 0.25);
+  const inherited = setTextLayout(reread, { align: null });
+  assert.equal(frameOffset(inherited, "center"), 0.5);
+  assert.equal(metaFromModel(inherited).extra.align, undefined);
 });
 
 test("left, center and right are stored as align; any other position as offset", () => {

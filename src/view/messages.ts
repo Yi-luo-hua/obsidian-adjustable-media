@@ -227,6 +227,10 @@ const MESSAGES = {
     zh: "自由位置",
     en: "Free position",
   },
+  placeDefault: {
+    zh: "使用默认布局块对齐",
+    en: "Use default layout alignment",
+  },
   placeLeft: {
     zh: "布局块靠左",
     en: "Layout on the left",
@@ -478,6 +482,14 @@ const MESSAGES = {
     zh: "默认关闭。悬停在布局块上，或编辑其源码和文字栏时显示高亮。开启后，实时预览中的布局块边框持续高亮。",
     en: "Off by default. Layout borders highlight on hover or while editing their source or text columns. Turn this on to keep the borders highlighted in live preview.",
   },
+  settingDefaultLayoutAlign: {
+    zh: "默认布局块对齐",
+    en: "Default layout alignment",
+  },
+  settingDefaultLayoutAlignDesc: {
+    zh: "设定未指定位置的窄布局块如何对齐。适用于没有开启文字环绕的布局块。",
+    en: "Align narrow layouts that have no saved position and do not float.",
+  },
   settingAltCaptions: {
     zh: "用图片描述作图注",
     en: "Use alt text as captions",
@@ -505,6 +517,14 @@ const MESSAGES = {
   settingLayoutBorderColorReset: {
     zh: "使用强调色",
     en: "Use accent color",
+  },
+  settingMediaLayoutSidePadding: {
+    zh: "媒体布局外框侧边留白",
+    en: "Media layout side padding",
+  },
+  settingMediaLayoutSidePaddingDesc: {
+    zh: "调节纯媒体布局高亮边框向左右两侧伸出的距离。0 px 使用原始边框位置。",
+    en: "Extend the highlight on each side of a media-only layout. Set to 0 px for the original border position.",
   },
   settingRefLanguageDesc: {
     zh: "图注、表注和引用（@fig:名字、@tbl:名字、@eq:名字）显示成“图 1”还是“Figure 1”。改动后重新打开笔记生效。",

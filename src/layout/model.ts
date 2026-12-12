@@ -10,6 +10,7 @@ import {
   MAX_TEXT_COLUMNS,
   MAX_TEXT_SIZE,
   MIN_ROW_HEIGHT,
+  MIN_SINGLE_WIDTH,
   MIN_TEXT_SIZE,
   hasTextColumns as blockHasTextColumns,
   isRemoteTarget,
@@ -123,8 +124,8 @@ export interface LayoutModel {
   textAlign: Exclude<TextJustify, "left"> | null;
   /** The size of the layout's text relative to the note's; null means the same. */
   size: number | null;
-  /** Where a layout narrower than its container sits when it does not float; null means left. */
-  align: Exclude<Align, "left"> | null;
+  /** Where a narrow, non-floating layout sits; null follows the plugin setting. */
+  align: Align | null;
   /** Free horizontal position of that layout, from 0 (left) to 1 (right); overrides align. */
   frameOffset: number | null;
   extra: Record<string, unknown>;
@@ -287,15 +288,15 @@ export function rowOffset(row: LayoutRow): number {
 }
 
 /** Where a narrow, non-floating layout sits across its container. */
-export function frameOffset(model: LayoutModel): number {
-  return model.frameOffset ?? ALIGN_OFFSETS.find(([name]) => name === model.align)?.[1] ?? 0;
+export function frameOffset(model: LayoutModel, defaultAlign: Align = "left"): number {
+  return model.frameOffset ?? ALIGN_OFFSETS.find(([name]) => name === (model.align ?? defaultAlign))?.[1] ?? 0;
 }
 
 /** Use the existing alignment setting for the three exact alignments. */
 export function setFramePosition(model: LayoutModel, offset: number): LayoutModel {
   const value = round(Math.min(1, Math.max(0, offset)));
   const preset = ALIGN_OFFSETS.find(([, at]) => at === value)?.[0];
-  return { ...model, align: preset === "center" || preset === "right" ? preset : null, frameOffset: preset ? null : value };
+  return { ...model, align: preset ?? null, frameOffset: preset ? null : value };
 }
 
 export function moveItem(model: LayoutModel, source: ItemPosition, target: MoveTarget): LayoutModel {
@@ -543,7 +544,8 @@ export interface TextLayout {
   gap: number | null;
   textAlign: TextJustify;
   size: number;
-  align?: Align;
+  /** Null follows the plugin setting; undefined leaves free positioning alone. */
+  align?: Align | null;
 }
 
 /**
@@ -570,7 +572,7 @@ export function setTextLayout(model: LayoutModel, layout: Partial<TextLayout>): 
     next.size = size === 1 ? null : size;
   }
   if (layout.align !== undefined) {
-    next.align = layout.align === "left" ? null : layout.align;
+    next.align = layout.align;
     next.frameOffset = null;
   }
   return next;
@@ -578,7 +580,7 @@ export function setTextLayout(model: LayoutModel, layout: Partial<TextLayout>): 
 
 /** The text settings of a layout, defaults filled in. */
 export function textLayoutOf(model: LayoutModel): TextLayout {
-  return { cols: model.cols ?? 1, gap: model.gap, textAlign: model.textAlign ?? "left", size: model.size ?? 1, align: model.frameOffset === null ? model.align ?? "left" : undefined };
+  return { cols: model.cols ?? 1, gap: model.gap, textAlign: model.textAlign ?? "left", size: model.size ?? 1, align: model.frameOffset === null ? model.align : undefined };
 }
 
 /**
@@ -716,7 +718,7 @@ function clampHeight(height: number): number {
 }
 
 function clampSingleWidth(width: number): number {
-  return Math.min(1, Math.max(0.1, width));
+  return Math.min(1, Math.max(MIN_SINGLE_WIDTH, width));
 }
 
 function round(value: number): number {
