@@ -14,6 +14,10 @@ import {
   setAlign,
   setBlockCaption,
   setCaption,
+  onlySizingDiffers,
+  keepSingleSizes,
+  scaleRows,
+  resetSingleSize,
   setRowHeight,
   setSingleWidth,
   setWeights,
@@ -247,4 +251,28 @@ test("automatic captions skip remote filenames and fall back past blank manual c
   assert.deepEqual(shown(true), [[null, null, null, null], ["Diagram with query", "Nonempty alias", "Manual"]]);
   assert.deepEqual(shown(false), [[null, null, null, null], [null, null, "Manual"]]);
   assert.deepEqual(metaFromModel(layout).rows[1]?.captions, ["", "  ", "Manual"]);
+});
+
+test("single-image caps survive frame narrowing and are cleared by scaling, reset or joining a row", () => {
+  const lines = ['<!-- vml {"v":2,"rows":[{"maxWidthPx":300,"align":"right","captions":["A"],"future":1}]} -->', "![[a.png]]", "<!-- /vml -->"];
+  const layout = model(lines);
+  const row = layout.rows[0];
+  const reset = resetSingleSize(layout, 0);
+  assert.deepEqual(reset.rows[0], { ...row, width: null, maxWidthPx: null });
+  assert.equal(resetSingleSize(reset, 0), reset);
+  assert.equal(resetSingleSize(layout, 1), layout);
+  assert.ok(onlySizingDiffers(layout, reset));
+  assert.equal(keepSingleSizes(layout, { ...layout, width: 0.4 }, 1000).rows[0].maxWidthPx, 300);
+  for (const resized of [setSingleWidth(layout, 0, 0.6), scaleRows(layout, 2, [0.3]),
+    model([lines[0].replace('"maxWidthPx"', '"width":0.6,"maxWidthPx"'), ...lines.slice(1)])]) {
+    assert.equal(resized.rows[0].maxWidthPx, null);
+    assert.equal(metaFromModel(resized).rows[0].width, 0.6);
+    assert.equal(metaFromModel(resized).rows[0].maxWidthPx, undefined);
+    assert.deepEqual(resetSingleSize(resized, 0).rows[0], reset.rows[0]);
+  }
+  const joined = insertItem(layout, row.items[0], { kind: "beside", position: { row: 0, index: 0 }, side: "after" });
+  assert.equal(resetSingleSize(joined, 0), joined);
+  assert.equal(metaFromModel(joined).rows[0].maxWidthPx, undefined);
+  const split = moveItem(joined, { row: 0, index: 1 }, { kind: "newRow", beforeRow: 1 });
+  assert.deepEqual(metaFromModel(split).rows.map(meta => meta.maxWidthPx), [undefined, undefined]);
 });

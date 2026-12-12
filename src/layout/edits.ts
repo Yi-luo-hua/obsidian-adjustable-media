@@ -429,6 +429,7 @@ export function planAddMediaToTextBlock(
   const row: LayoutRow = {
     items: [item],
     height: null,
+    maxWidthPx: null,
     width: null,
     align: null,
     offset: null,

@@ -235,6 +235,15 @@ function pointerEvent(clientX: number, clientY: number, extra: Record<string, un
 class FakeFile {}
 
 async function createInteractionsHarness(options: { writeOk?: boolean } = {}) {
+  const menuActions = new Map<string, () => void>();
+  class MenuEntry {
+    title = "";
+    setTitle(title: string) { this.title = title; return this; }
+    setIcon() { return this; }
+    setSection() { return this; }
+    setChecked() { return this; }
+    onClick(action: () => void) { menuActions.set(this.title, action); return this; }
+  }
   const notices: string[] = [];
   const commits: edits.BlockEdit[][] = [];
   let writeResult: { ok: true } | { ok: false; reason: edits.EditFailureReason } = options.writeOk === false
@@ -272,7 +281,11 @@ async function createInteractionsHarness(options: { writeOk?: boolean } = {}) {
     attachInteractions(root: unknown, context: unknown): void;
   }>(new URL("../src/view/interactions.ts", import.meta.url), {
     obsidian: {
-      Menu: class {},
+      Menu: class {
+        constructor() { menuActions.clear(); }
+        addItem(build: (entry: MenuEntry) => void) { build(new MenuEntry()); }
+        showAtMouseEvent() {}
+      },
       Notice: class { constructor(msg: string) { notices.push(msg); } },
       TFile: FakeFile,
       setIcon() {},
@@ -343,7 +356,7 @@ async function createInteractionsHarness(options: { writeOk?: boolean } = {}) {
   const latestOpener = (): string | null => commits.at(-1)?.[0]?.replacement[0] ?? null;
   const setWriteResult = (next: typeof writeResult): void => { writeResult = next; };
 
-  return { mount, commits, notices, latestOpener, setWriteResult, layoutView };
+  return { mount, commits, menuActions, notices, latestOpener, setWriteResult, layoutView };
 }
 
 async function flushMicrotasks(): Promise<void> {
@@ -815,4 +828,59 @@ test("measureFrame computes box inset from box padding/border rather than a wide
   assert.equal(commits.length, 1);
   // Matches tests/layoutSizing.test.ts: 0.4 * (987 - 22) / (0.6 * 987 - 22) = 0.677 (NOT computed from row 0's 448px!).
   assert.equal(latestOpener(), '<!-- vml {"v":2,"width":0.6,"rows":[{"height":220},{"width":0.677}]} -->');
+});
+
+test("single-image width drag releases the cap and restores it on cancel or failed write", async () => {
+  const { mount, commits, latestOpener, setWriteResult, layoutView } = await createInteractionsHarness({ writeOk: false });
+  const scene = mount(['<!-- vml {"v":2,"rows":[{"maxWidthPx":200,"align":"left"}]} -->', "![[a.png]]", "<!-- /vml -->"]);
+  const row = scene.root.querySelector(".vml-row")!;
+  const item = row.querySelector(".vml-item")!;
+  const handle = item.querySelector(".vml-item__width-handle")!;
+  row.setRect(800, 200);
+  item.setRect(200, 200);
+  const assertCap = () => {
+    assert.ok(item.hasClass("vml-item--max-sized"));
+    assert.equal(item.hasClass("vml-item--sized"), false);
+    assert.equal(item.props["--vml-item-max-width"], "200px");
+    assert.equal(item.props["--vml-item-width"], "");
+  };
+  assertCap();
+  for (const action of ["cancel", "failure", "success"]) {
+    handle.dispatch("pointerdown", pointerEvent(200, 100));
+    scene.doc.dispatch("pointermove", pointerEvent(400, 100));
+    assert.ok(item.hasClass("vml-item--sized"));
+    assert.equal(item.hasClass("vml-item--max-sized"), false);
+    assert.equal(item.props["--vml-item-max-width"], "");
+    assert.equal(item.props["--vml-item-width"], "50%");
+    if (action === "cancel") scene.doc.dispatch("keydown", { key: "Escape", preventDefault() {}, stopPropagation() {} });
+    else scene.doc.dispatch("pointerup", pointerEvent(400, 100));
+    await flushMicrotasks();
+    if (action !== "success") assertCap();
+    if (action === "cancel") assert.equal(commits.length, 0);
+    if (action === "failure") setWriteResult({ ok: true });
+  }
+  assert.equal(latestOpener(), '<!-- vml {"v":2,"rows":[{"width":0.5,"align":"left"}]} -->');
+  layoutView.applySizing(scene.root, model.resetSingleSize(scene.layout, 0));
+  assert.equal(item.hasClass("vml-item--sized"), false);
+  assert.equal(item.hasClass("vml-item--max-sized"), false);
+  assert.equal(item.props["--vml-item-max-width"], "");
+});
+
+test("the item menu resets only stored single-item sizing", async () => {
+  const { mount, menuActions, latestOpener } = await createInteractionsHarness();
+  for (const [settings, embeds, visible] of [
+    [{ width: 0.5, align: "right" }, "![[a.png|320]]", true],
+    [{ maxWidthPx: 240, align: "right" }, "![[a.png]]", true],
+    [{}, "![[a.png|320]]", false],
+    [{ maxWidthPx: 400 }, "![[a.png]] ![[b.png]]", false],
+  ] as const) {
+    const scene = mount([`<!-- vml ${JSON.stringify({ v: 2, rows: [settings] })} -->`, embeds, "<!-- /vml -->"]);
+    scene.root.querySelector(".vml-item")!.dispatch("contextmenu", pointerEvent(0, 0));
+    assert.equal(menuActions.has("resetImageSize"), visible);
+    if (visible) {
+      menuActions.get("resetImageSize")!();
+      await flushMicrotasks();
+      assert.equal(latestOpener(), '<!-- vml {"v":2,"rows":[{"align":"right"}]} -->');
+    }
+  }
 });

@@ -6,6 +6,7 @@ import {
   mediaKindOf,
   parseMeta,
   resolveRow,
+  readRowMeta,
   resolveRowMeta,
   serializeBlock,
   serializeOpener,
@@ -158,14 +159,14 @@ test("row settings fall back to defaults when missing or invalid", () => {
   const found = block(doc);
 
   assert.deepEqual(resolveRow(found, 0), {
-    height: 240, widths: [1, 1.4], width: null, align: "center", captions: [null, null], captionAlign: "left",
+    height: 240, widths: [1, 1.4], width: null, maxWidthPx: null, align: "center", captions: [null, null], captionAlign: "left",
   });
   assert.equal(resolveRow(found, 1).width, 0.6);
   assert.deepEqual(resolveRow(found, 5), resolveRowMeta({}, 0));
 
   const invalid = resolveRowMeta({ height: 5000, widths: [1], width: 2, align: "up", captions: ["only one"] }, 2);
   assert.deepEqual(invalid, {
-    height: 900, widths: [1, 1], width: null, align: "center", captions: [null, null], captionAlign: "left",
+    height: 900, widths: [1, 1], width: null, maxWidthPx: null, align: "center", captions: [null, null], captionAlign: "left",
   });
   assert.equal(resolveRowMeta({ widths: [1, -1] }, 2).widths[1], 1);
   assert.equal(resolveRowMeta({ width: 0.5, align: "left" }, 2).align, "center");
@@ -214,3 +215,13 @@ test("serializing a parsed block reproduces its embeds verbatim", () => {
 function CLOSE(): string {
   return "<!-- /vml -->";
 }
+
+test("single-image pixel caps are bounded, known row settings with lower priority than width", () => {
+  for (const [input, expected] of [[0.1, 50], [300.6, 301], [4001, 4000], [0, null], [-2, null], ["600", null], [Infinity, null], [NaN, null]]) {
+    assert.equal(readRowMeta({ maxWidthPx: input }, 1).maxWidthPx, expected);
+  }
+  const multi = readRowMeta({ maxWidthPx: 300, future: 1 }, 2);
+  assert.equal(multi.maxWidthPx, null);
+  assert.deepEqual(multi.extra, { future: 1 });
+  assert.equal(resolveRowMeta({ maxWidthPx: 300, width: 0.6 }, 1).maxWidthPx, null);
+});

@@ -278,8 +278,10 @@ export function applySizing(root: HTMLElement, model: LayoutModel): void {
     }
     rowEl.setCssProps({ "--vml-offset": String(rowOffset(row)) });
     const width = singleWidth(row, item);
+    const maxWidth = width === null && row.maxWidthPx !== null ? `${row.maxWidthPx}px` : null;
+    itemEl.toggleClass("vml-item--max-sized", maxWidth !== null);
     itemEl.toggleClass("vml-item--sized", width !== null);
-    itemEl.setCssProps({ "--vml-item-width": width ?? "" });
+    itemEl.setCssProps({ "--vml-item-width": width ?? "", "--vml-item-max-width": maxWidth ?? "" });
   }
 }
 

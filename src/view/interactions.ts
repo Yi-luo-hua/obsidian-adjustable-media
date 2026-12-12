@@ -30,6 +30,7 @@ import {
   setWebHeight,
   webHeight,
   rowHeightForResize,
+  resetSingleSize,
   setSingleWidth,
   setTextLayout,
   setValign,
@@ -652,9 +653,12 @@ function setUpWidthHandle(rowEl: HTMLElement, itemEl: HTMLElement, row: number, 
     if (!(rowWidth > 0 && startWidth > 0)) return;
     const startWidthProp = itemEl.style.getPropertyValue("--vml-item-width");
     const wasSized = itemEl.hasClass("vml-item--sized");
+    const wasMaxSized = itemEl.hasClass("vml-item--max-sized");
+    const startMaxWidthProp = itemEl.style.getPropertyValue("--vml-item-max-width");
     const restore = (): void => {
-      itemEl.setCssProps({ "--vml-item-width": startWidthProp });
       itemEl.toggleClass("vml-item--sized", wasSized);
+      itemEl.toggleClass("vml-item--max-sized", wasMaxSized);
+      itemEl.setCssProps({ "--vml-item-width": startWidthProp, "--vml-item-max-width": startMaxWidthProp });
     };
     let fraction: number | null = null;
     handle.addClass("is-active");
@@ -669,8 +673,9 @@ function setUpWidthHandle(rowEl: HTMLElement, itemEl: HTMLElement, row: number, 
           return;
         }
         fraction = width / rowWidth;
+        itemEl.removeClass("vml-item--max-sized");
         itemEl.addClass("vml-item--sized");
-        itemEl.setCssProps({ "--vml-item-width": `${fraction * 100}%` });
+        itemEl.setCssProps({ "--vml-item-max-width": "", "--vml-item-width": `${fraction * 100}%` });
       },
       onEnd() {
         handle.removeClass("is-active");
@@ -1074,6 +1079,11 @@ function showItemMenu(
 
   const menu = new Menu();
   addSourceItem(menu, context);
+  if (row.items.length === 1 && (row.width !== null || row.maxWidthPx !== null)) {
+    menu.addItem(entry => entry.setTitle(t("resetImageSize")).setIcon("rotate-ccw").setSection("vml-size").onClick(() => {
+      void commitEdits(context.app, context.sourcePath, [planModelEdit(context.block, resetSingleSize(context.model, position.row))], context);
+    }));
+  }
   if (item.embed.kind === "web") menu.addItem(entry => entry.setTitle(t("resetWebHeight")).setIcon("rotate-ccw")
     .setSection("vml-size").onClick(() => {
       void commitEdits(context.app, context.sourcePath, [planModelEdit(context.block, setWebHeight(context.model, position, null))], context);
