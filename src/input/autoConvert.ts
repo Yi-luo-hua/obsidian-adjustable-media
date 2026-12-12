@@ -25,6 +25,29 @@ interface Pending {
   timer: number | null;
 }
 
+/** Only a contiguous paste consisting entirely of complete image lines can be wrapped. */
+function pastedImageLines(tr: Transaction): number[] {
+  const lines: number[] = [];
+  let changes = 0;
+  tr.changes.iterChanges((_fromA, _toA, from, _to, inserted) => {
+    if (++changes > 1) return;
+    const first = tr.newDoc.lineAt(from).number;
+    for (let i = 1; i <= inserted.lines; i++) {
+      const text = inserted.line(i).text;
+      if (!text.trim()) continue;
+      const line = first + i - 1;
+      // A pre-existing embed on either side must not become part of the new layout.
+      if (!text.startsWith("![") || tr.newDoc.line(line).text !== text
+        || !readEmbedRow(text, line - 1, true)?.every(embed => embed.kind === "image")) {
+        lines.length = 0;
+        return;
+      }
+      lines.push(line - 1);
+    }
+  });
+  return changes === 1 ? lines : [];
+}
+
 /**
  * Automatic conversion. How Obsidian inserts dropped and pasted files: docs/DESIGN.md, section 4.
  *
@@ -37,6 +60,7 @@ interface Pending {
  */
 export function autoConvert(plugin: Plugin, options: () => { enabled: boolean; mergeSingleImageWithPrevious: boolean; defaults: SingleImageDefaults }): Extension {
   const pending = new Map<string, Pending>();
+  let unloaded = false;
   const fileOf = (view: EditorView) => {
     const info = view.state.field(editorInfoField, false);
     return info?.file ?? fileOfEditor(plugin.app, info?.editor);
@@ -51,8 +75,9 @@ export function autoConvert(plugin: Plugin, options: () => { enabled: boolean; m
       pending.delete(path);
     }
   };
-  // Pending timers must not fire after the plugin is gone.
+  // Cancel queued text pastes and file timers when the plugin unloads.
   plugin.register(() => {
+    unloaded = true;
     for (const [path, entry] of Array.from(pending)) {
       forget(path, entry);
     }
@@ -104,28 +129,34 @@ export function autoConvert(plugin: Plugin, options: () => { enabled: boolean; m
     },
   }));
 
-  const convert = (path: string, entry: Pending): void => {
-    forget(path, entry);
-    const view = entry.view;
+  const wrap = (view: EditorView, path: string, lineNumbers: number[]): void => {
     const { enabled, mergeSingleImageWithPrevious, defaults } = options();
-    if (!view || !enabled) {
+    if (!enabled) {
       return;
     }
 
     const file = fileOf(view);
     if (file?.path !== path) return;
-    const doc = view.state.doc;
-    const lineNumbers = entry.positions
-      .filter((position) => position <= doc.length)
-      .map((position) => doc.lineAt(position).number - 1);
-    const change = planWrap(doc.toString().split("\n"), lineNumbers, { mergeWithPrevious: true, mergeSingleImageWithPrevious, defaults });
+    const lines = view.state.doc.toString().split("\n");
+    const change = planWrap(lines, lineNumbers, { mergeWithPrevious: true, mergeSingleImageWithPrevious, defaults });
     if (!change) {
       return;
     }
 
-    void writeBlockEdits(plugin.app, file, [lineChangeEdit(doc.toString().split("\n"), change)], { view, finishWrapping: true }).then(result => {
+    void writeBlockEdits(plugin.app, file, [lineChangeEdit(lines, change)], { view, finishWrapping: true }).then(result => {
       if (!result.ok) new Notice(t("writeNotFound"));
     }).catch(reportWriteError);
+  };
+
+  const convert = (path: string, entry: Pending): void => {
+    forget(path, entry);
+    const view = entry.view;
+    if (!view) return;
+    const doc = view.state.doc;
+    const lineNumbers = entry.positions
+      .filter((position) => position <= doc.length)
+      .map((position) => doc.lineAt(position).number - 1);
+    wrap(view, path, lineNumbers);
   };
 
   const schedule = (path: string, entry: Pending): void => {
@@ -143,8 +174,19 @@ export function autoConvert(plugin: Plugin, options: () => { enabled: boolean; m
       return;
     }
     const path = fileOf(update.view)?.path;
-    const entry = path ? pending.get(path) : undefined;
-    if (!path || !entry) {
+    if (!path) return;
+    // Text embeds arrive as a single CodeMirror paste, without a file event. Wait until the
+    // editor has finished its update, then only wrap the exact document that received the paste.
+    const paste = update.transactions.find(tr => tr.docChanged && tr.isUserEvent("input.paste"));
+    if (paste && options().enabled) {
+      const { view } = update;
+      const lines = pastedImageLines(paste);
+      if (lines.length) queueMicrotask(() => {
+        if (!unloaded && view.state.doc === paste.newDoc) wrap(view, path, lines);
+      });
+    }
+    const entry = pending.get(path);
+    if (!entry) {
       return;
     }
     if (Date.now() > entry.deadline && entry.seen === 0) {

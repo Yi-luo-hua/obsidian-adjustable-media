@@ -2,6 +2,7 @@
 
 ## 2.1.0 - 2026-12-12
 
+- With automatic conversion enabled, pasting image embeds on their own lines now creates or joins a layout. Inline images and text mixed with images stay unchanged.
 - Set the alignment and maximum width of new single-image layouts. Small images stay at their original size and explicit embed widths take priority. Turn off **Append consecutive single images** to keep pasted or dropped images separate. Use **Reset embed size** to clear manual sizing ([#64](https://github.com/Yi-luo-hua/obsidian-adjustable-media/issues/64)).
 - Choose the default alignment of narrow, non-floating layouts in the plugin settings. Layouts with a saved position continue to use it.
 - Extend each side of a media layout's highlight by 0–24 px with **Media layout side padding**. The default is 0 px. Media sizes, paragraph spacing, and the pane's scrollable area remain stable ([#65](https://github.com/Yi-luo-hua/obsidian-adjustable-media/issues/65)).

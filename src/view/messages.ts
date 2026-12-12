@@ -467,8 +467,8 @@ const MESSAGES = {
     en: "Convert dropped and pasted media",
   },
   settingAutoConvertDesc: {
-    zh: "自动将拖入或粘贴的图片、视频包成布局块。若紧邻上方的布局可以合并，默认追加到该布局。",
-    en: "Wrap dropped or pasted media in a layout. By default, media joins the layout immediately above when possible.",
+    zh: "自动将拖入或粘贴的图片、视频包成布局块。单独粘贴整行图片嵌入也会转换，混有正文时保持原样。默认追加到紧邻上方可合并的布局。",
+    en: "Wrap dropped or pasted media, including pasted lines containing only image embeds. Mixed text stays unchanged. Media joins the layout above when possible.",
   },
   settingAutoConvertAppend: {
     zh: "追加连续插入的单张图片",
