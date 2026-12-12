@@ -30,13 +30,14 @@ async function harness(initial = "", cursor = initial.length, append = false) {
   const timers = new Map<number, () => void>();
   let id = 0;
   let paste: (event: unknown, target: typeof view) => void;
+  let drop: typeof paste;
   let collect: (update: unknown) => void;
   const { autoConvert } = await mockedModule<typeof import("../src/input/autoConvert.ts")>(
     new URL("../src/input/autoConvert.ts", import.meta.url), {
       obsidian: { editorInfoField: field },
       "@codemirror/state": { Transaction, Prec: { highest() {} } },
       "@codemirror/view": { EditorView: {
-        domEventHandlers(handlers: { paste: typeof paste }) { paste = handlers.paste; },
+        domEventHandlers(handlers: { paste: typeof paste; drop: typeof drop }) { paste = handlers.paste; drop = handlers.drop; },
         updateListener: { of(listener: typeof collect) { collect = listener; } },
       } },
       "../format/v2.ts": format, "../commands/plans.ts": { lineChangeEdit }, "./insertion.ts": { planWrap },
@@ -63,16 +64,72 @@ async function harness(initial = "", cursor = initial.length, append = false) {
     paste({ clipboardData: { files: [] } }, view);
     insert(text, "input.paste");
   }
-  return { view, paste: paste!, timers, insert, pasteText, disable() { enabled = false; }, unload: () => unload() };
+  return { view, paste: paste!, drop: drop!, timers, insert, pasteText, disable() { enabled = false; }, unload: () => unload() };
 }
 
-test("a second paste during the settling interval keeps both single-image layouts", async () => {
+test("a screenshot wraps after the editor update without a timer and undoes in one step", async () => {
+  const { view, timers, paste, insert } = await harness();
+  paste({ clipboardData: { files: [{ name: "image.png", type: "image/png" }] } }, view);
+  const raw = "![[Pasted image 123.png]]";
+  insert(raw);
+  assert.equal(view.state.doc.toString(), raw);
+  await Promise.resolve();
+  assert.equal(timers.size, 0);
+  const wrapped = view.state.doc.toString();
+  assert.ok(wrapped.endsWith("\n" + raw + "\n<!-- /vml -->\n"));
+  const target = () => ({ state: view.state, dispatch: (tr: Transaction) => { view.state = tr.state; } });
+  assert.ok(undo(target()));
+  assert.equal(view.state.doc.toString(), raw);
+  assert.ok(redo(target()));
+  assert.equal(view.state.doc.toString(), wrapped);
+});
+
+test("a known file batch converts as soon as all its embeds arrive", async () => {
+  const { view, timers, drop, insert } = await harness();
+  drop({ dataTransfer: { files: ["a.png", "b.png"].map(name => ({ name, type: "image/png" })) } }, view);
+  insert("![[a.png]]\n\n");
+  await Promise.resolve();
+  assert.equal(view.state.doc.toString(), "![[a.png]]\n\n");
+  assert.equal(timers.size, 1);
+  insert("![[b.png]]");
+  await Promise.resolve();
+  assert.equal(timers.size, 0);
+  assert.equal(view.state.doc.toString(), "<!-- vml -->\n![[a.png]] ![[b.png]]\n<!-- /vml -->\n");
+});
+
+test("a drop with unknown file count still groups successive insertions", async () => {
+  const { view, timers, drop, insert } = await harness();
+  drop({ dataTransfer: { files: [] } }, view);
+  insert("![[a.png]]\n\n");
+  await Promise.resolve();
+  insert("![[b.png]]");
+  await Promise.resolve();
+  assert.equal(timers.size, 1);
+  for (const run of timers.values()) run();
+  assert.equal(view.state.doc.toString(), "<!-- vml -->\n![[a.png]] ![[b.png]]\n<!-- /vml -->\n");
+});
+
+test("unloading or changing the document invalidates queued screenshot conversion", async () => {
+  for (const action of ["unload", "edit", "disable"]) {
+    const h = await harness();
+    h.paste({ clipboardData: { files: [{ name: "image.png", type: "image/png" }] } }, h.view);
+    h.insert("![[a.png]]");
+    if (action === "unload") h.unload();
+    if (action === "edit") h.insert("\nbody", "input.type");
+    if (action === "disable") h.disable();
+    await Promise.resolve();
+    assert.equal(h.view.state.doc.toString(), action === "edit" ? "![[a.png]]\nbody" : "![[a.png]]");
+    assert.equal(h.timers.size, 0);
+  }
+});
+
+test("a second paste before the microtask keeps both single-image layouts", async () => {
   const { view, timers, paste, insert } = await harness();
   for (const name of ["a.png", "b.png"]) {
     paste({ clipboardData: { files: [{ name, type: "image/png" }] } }, view);
     insert('![[' + name + ']]');
   }
-  for (const run of timers.values()) run();
+  await Promise.resolve();
   assert.equal(timers.size, 0);
   const opener = '<!-- vml {"v":2,"imageFrame":true,"align":"left","rows":[{"align":"left","maxWidthPx":550}]} -->';
   assert.equal(view.state.doc.toString(), [opener, "![[a.png]]", "<!-- /vml -->",

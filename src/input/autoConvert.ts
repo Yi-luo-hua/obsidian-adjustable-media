@@ -12,7 +12,7 @@ import { planWrap, type SingleImageDefaults } from "./insertion.ts";
 const WINDOW_MS = 10_000;
 /** Files dragged from Obsidian's own file list are inserted right away. */
 const INTERNAL_WINDOW_MS = 2_000;
-const SETTLE_MS = 300;
+const INTERNAL_SETTLE_MS = 300;
 
 interface Pending {
   /** Embeds to wait for; null when the drop doesn't say, as with files from Obsidian's file list. */
@@ -21,7 +21,7 @@ interface Pending {
   /** Start of each inserted embed line, kept mapped through later changes. */
   positions: number[];
   deadline: number;
-  view: EditorView | null;
+  view: EditorView;
   timer: number | null;
 }
 
@@ -75,7 +75,7 @@ export function autoConvert(plugin: Plugin, options: () => { enabled: boolean; m
       pending.delete(path);
     }
   };
-  // Cancel queued text pastes and file timers when the plugin unloads.
+  // Cancel queued conversions and file timers when the plugin unloads.
   plugin.register(() => {
     unloaded = true;
     for (const [path, entry] of Array.from(pending)) {
@@ -152,7 +152,6 @@ export function autoConvert(plugin: Plugin, options: () => { enabled: boolean; m
   const convert = (path: string, entry: Pending): void => {
     forget(path, entry);
     const view = entry.view;
-    if (!view) return;
     const doc = view.state.doc;
     const lineNumbers = entry.positions
       .filter((position) => position <= doc.length)
@@ -163,10 +162,20 @@ export function autoConvert(plugin: Plugin, options: () => { enabled: boolean; m
   const schedule = (path: string, entry: Pending): void => {
     if (entry.timer !== null) {
       window.clearTimeout(entry.timer);
+      entry.timer = null;
     }
-    // All expected embeds arrived, or their number is unknown: convert shortly after the last one.
-    // Otherwise wait for the rest until the deadline.
-    const wait = collected(entry) ? SETTLE_MS : Math.max(0, entry.deadline - Date.now());
+    if (entry.expected !== null && collected(entry)) {
+      // All files are in the document. Dispatch right after the current CodeMirror update.
+      const doc = entry.view.state.doc;
+      queueMicrotask(() => {
+        if (pending.get(path) !== entry) return;
+        if (entry.view.state.doc !== doc) forget(path, entry);
+        else convert(path, entry);
+      });
+      return;
+    }
+    // Internal drops have no file count. Only those need a quiet interval to group the batch.
+    const wait = entry.expected === null ? INTERNAL_SETTLE_MS : Math.max(0, entry.deadline - Date.now());
     entry.timer = window.setTimeout(() => convert(path, entry), wait);
   };
 
@@ -200,7 +209,7 @@ export function autoConvert(plugin: Plugin, options: () => { enabled: boolean; m
       return;
     }
     // The same note may be open in another pane; follow only the editor that received the drop.
-    if (entry.view && entry.view !== update.view) {
+    if (entry.view !== update.view) {
       return;
     }
 
@@ -228,10 +237,7 @@ export function autoConvert(plugin: Plugin, options: () => { enabled: boolean; m
       });
     }
 
-    if (found) {
-      entry.view = update.view;
-      schedule(path, entry);
-    }
+    if (found) schedule(path, entry);
   });
 
   return [watchInput, collect];
