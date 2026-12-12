@@ -1,5 +1,6 @@
 import { Modal, Notice, Platform, type App, type Editor, type Plugin, type TFile } from "obsidian";
 
+import type { SingleImageDefaults } from "../input/insertion.ts";
 import type { ExportApiV1 } from "../export/contract.ts";
 import { findV2Blocks, type V2Block } from "../format/v2.ts";
 import { isEditable, planUnwrap, planUnwrapAll, type LineChange } from "../layout/edits.ts";
@@ -12,7 +13,7 @@ import { registerExportPngCommand } from "./exportPng.ts";
 import { lineChangeEdit, blockAt, planMergeWithNext, planWrapSelection, selectedLines } from "./plans.ts";
 import { planTextColumnBreak } from "./textColumnBreak.ts";
 
-export function registerCommands(plugin: Plugin, exportV1?: ExportApiV1): void {
+export function registerCommands(plugin: Plugin, exportV1?: ExportApiV1, defaults?: () => SingleImageDefaults): void {
   plugin.addCommand({
     id: "insert-column-break",
     name: t("insertColumnBreak"),
@@ -31,7 +32,7 @@ export function registerCommands(plugin: Plugin, exportV1?: ExportApiV1): void {
     }
     const original = editor.getValue();
     const { from, to } = selectedLines(editor.getCursor("from"), editor.getCursor("to"));
-    if (!planWrapSelection(original.split("\n"), from, to)) {
+    if (!planWrapSelection(original.split("\n"), from, to, defaults?.())) {
       return;
     }
     menu.addItem((item) => item.setTitle(t("cmdWrap")).setIcon("layout-grid").onClick(() => {
@@ -40,7 +41,7 @@ export function registerCommands(plugin: Plugin, exportV1?: ExportApiV1): void {
         new Notice(t("writeNotFound"));
         return;
       }
-      const change = planWrapSelection(original.split("\n"), from, to);
+      const change = planWrapSelection(original.split("\n"), from, to, defaults?.());
       if (change) {
         writeCommandChange(plugin, editor, view.file, change, true);
       }
@@ -52,7 +53,7 @@ export function registerCommands(plugin: Plugin, exportV1?: ExportApiV1): void {
     name: t("cmdWrap"),
     editorCallback: (editor, view) => {
       const { from, to } = selectedLines(editor.getCursor("from"), editor.getCursor("to"));
-      const change = planWrapSelection(editor.getValue().split("\n"), from, to);
+      const change = planWrapSelection(editor.getValue().split("\n"), from, to, defaults?.());
       if (change) {
         writeCommandChange(plugin, editor, view.file, change, true);
       } else {

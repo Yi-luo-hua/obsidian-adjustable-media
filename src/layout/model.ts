@@ -1,7 +1,7 @@
 import {
   DEFAULT_ROW_HEIGHT,
   DEFAULT_WRAP_WIDTH,
-  MAX_EMBEDS_PER_ROW,
+  DEFAULT_EMBEDS_PER_ROW,
   MAX_ROW_HEIGHT,
   MAX_WRAP_SKIP,
   MAX_WRAP_WIDTH,
@@ -62,9 +62,9 @@ export interface LayoutItem {
 /** Size/position settings can update existing media; content and other presentation need a redraw. */
 export function onlySizingDiffers(before: LayoutModel, after: LayoutModel): boolean {
   const content = (model: LayoutModel): unknown => {
-    const { width: _width, frameWidth: _frameWidth, align: _align, frameOffset: _frameOffset, rows, ...rest } = model;
+    const { width: _width, imageFrame: _imageFrame, frameWidth: _frameWidth, align: _align, frameOffset: _frameOffset, rows, ...rest } = model;
     return { ...rest, rows: rows.map(row => {
-      const { height: _height, width: _rowWidth, align: _rowAlign, offset: _offset, items, ...settings } = row;
+      const { height: _height, width: _rowWidth, maxWidthPx: _maxWidthPx, align: _rowAlign, offset: _offset, items, ...settings } = row;
       return { ...settings, items: items.map(({ weight: _weight, height: _height, ...item }) => item) };
     }) };
   };
@@ -76,6 +76,7 @@ export interface LayoutRow {
   height: number | null;
   /** Share of the container width; single-item rows only. */
   width: number | null;
+  maxWidthPx: number | null;
   /** Single-item rows only. */
   align: Align | null;
   /** Free horizontal position, 0 (left) to 1 (right); single-item rows only, overrides align. */
@@ -104,6 +105,8 @@ export interface LayoutModel {
    * written in the block beside its media).
    */
   width: number | null;
+  /** New single images may start narrower than the usual frame minimum. */
+  imageFrame?: boolean;
   /** Overall width of a media-and-text layout; its media share stays in width. */
   frameWidth: number | null;
   /** The side the layout floats to, with the note's text wrapping around it; null means no wrapping. */
@@ -144,9 +147,11 @@ export type MoveTarget =
 const ALIGN_OFFSETS: ReadonlyArray<readonly [Align, number]> = [["left", 0], ["center", 0.5], ["right", 1]];
 
 export function modelFromBlock(block: V2Block): LayoutModel {
-  const { width, frameWidth, wrap, skip, valign, type, cols, gap, textAlign, size, align, frameOffset, caption, ...rest } = block.meta.extra;
+  const { width, imageFrame, frameWidth, wrap, skip, valign, type, cols, gap, textAlign, size, align, frameOffset, caption, ...rest } = block.meta.extra;
   // A layout with text beside its media does not float; its wrap settings are kept as written.
   const columns = blockHasTextColumns(block);
+  const fitted = imageFrame === true && !columns && !readBlockWrap(wrap) && block.rows.length === 1
+    && block.rows[0].embeds.length === 1 && block.rows[0].embeds[0].kind === "image";
   const extra = columns ? { ...definedOnly({ wrap, skip }), ...rest } : rest;
   return {
     ...(block.meta.version === 3 ? { version: 3 as const } : {}),
@@ -165,6 +170,7 @@ export function modelFromBlock(block: V2Block): LayoutModel {
         })),
         height: settings.height,
         width: settings.width,
+        maxWidthPx: settings.width !== null ? null : settings.maxWidthPx,
         align: settings.align,
         offset: settings.offset,
         captionAlign: settings.captionAlign,
@@ -172,7 +178,8 @@ export function modelFromBlock(block: V2Block): LayoutModel {
       };
     }),
     caption: readBlockCaption(caption),
-    width: readBlockWidth(width),
+    ...(fitted ? { imageFrame: true } : {}),
+    width: readBlockWidth(width, fitted ? MIN_SINGLE_WIDTH : MIN_BLOCK_WIDTH),
     frameWidth: readBlockWidth(frameWidth),
     wrap: columns ? null : readBlockWrap(wrap),
     skip: columns ? null : readBlockSkip(skip),
@@ -220,6 +227,8 @@ export function canAddText(model: LayoutModel): boolean {
 export function metaFromModel(model: LayoutModel): V2Meta {
   const mediaItems = model.version === 3 || model.rows.some((row) => row.items.some((item) => item.embed.kind === "mermaid" || item.embed.kind === "web"));
   const { caption } = model;
+  const imageFrame = isImageFrame(model);
+  const width = model.width !== null && model.width < MIN_BLOCK_WIDTH && !imageFrame ? null : model.width;
   return {
     ...(mediaItems ? { version: 3 as const } : {}),
     rows: model.rows.map((row) => {
@@ -235,6 +244,8 @@ export function metaFromModel(model: LayoutModel): V2Meta {
       }
       if (single && row.width !== null) {
         meta.width = row.width;
+      } else if (single && row.maxWidthPx !== null) {
+        meta.maxWidthPx = row.maxWidthPx;
       }
       if (single && row.offset !== null) {
         meta.offset = row.offset;
@@ -254,7 +265,8 @@ export function metaFromModel(model: LayoutModel): V2Meta {
     }),
     extra: {
       ...(mediaItems ? { kind: "media" } : {}),
-      ...(model.width === null ? {} : { width: model.width }),
+      ...(imageFrame ? { imageFrame: true } : {}),
+      ...(width === null ? {} : { width }),
       ...(model.frameWidth === null ? {} : { frameWidth: model.frameWidth }),
       ...(model.wrap === null ? {} : { wrap: model.wrap }),
       // Without wrapping, skip means nothing; without text beside the media, neither does valign.
@@ -316,6 +328,7 @@ export function moveItem(model: LayoutModel, source: ItemPosition, target: MoveT
       return model;
     }
 
+    const capacity = Math.max(DEFAULT_EMBEDS_PER_ROW, targetRow.items.length);
     sourceRow.items.splice(source.index, 1);
     let index = target.position.index;
     if (targetRow === sourceRow && source.index < index) {
@@ -323,7 +336,7 @@ export function moveItem(model: LayoutModel, source: ItemPosition, target: MoveT
     }
     // A weight only means something relative to its own row.
     const moved = targetRow === sourceRow ? item : { ...item, weight: averageWeight(targetRow) };
-    targetRow.items.splice(index + (target.side === "after" ? 1 : 0), 0, moved);
+    insertBeside(rows, target.position.row, index + (target.side === "after" ? 1 : 0), moved, capacity);
   } else {
     const alreadyAlone = sourceRow.items.length === 1
       && (target.beforeRow === source.row || target.beforeRow === source.row + 1);
@@ -336,7 +349,7 @@ export function moveItem(model: LayoutModel, source: ItemPosition, target: MoveT
     rows.splice(beforeRow, 0, { ...rowLike(sourceRow), items: [{ ...item, weight: null }] });
   }
 
-  return { ...model, rows: rebalance(rows.filter((row) => row.items.length > 0)) };
+  return { ...model, rows: rows.filter((row) => row.items.length > 0) };
 }
 
 /** Takes an item out of the layout; the caller decides where it goes next. */
@@ -350,7 +363,7 @@ export function removeItem(model: LayoutModel, position: ItemPosition): { model:
 }
 
 /** Adds an item taken from another layout or from a plain line, e.g. one dragged in. */
-export function insertItem(model: LayoutModel, item: LayoutItem, target: MoveTarget): LayoutModel {
+export function insertItem(model: LayoutModel, item: LayoutItem, target: MoveTarget, limit = DEFAULT_EMBEDS_PER_ROW): LayoutModel {
   const rows = cloneRows(model.rows);
 
   if (target.kind === "beside") {
@@ -359,13 +372,15 @@ export function insertItem(model: LayoutModel, item: LayoutItem, target: MoveTar
       return model;
     }
     const inserted = { ...item, weight: averageWeight(targetRow) };
-    targetRow.items.splice(target.position.index + (target.side === "after" ? 1 : 0), 0, inserted);
+    const capacity = Math.max(limit, targetRow.items.length);
+    insertBeside(rows, target.position.row, target.position.index + (target.side === "after" ? 1 : 0), inserted, capacity);
   } else {
     const beforeRow = Math.min(Math.max(target.beforeRow, 0), rows.length);
     rows.splice(beforeRow, 0, {
       items: [{ ...item, weight: null }],
       height: null,
       width: null,
+      maxWidthPx: null,
       align: null,
       offset: null,
       captionAlign: null,
@@ -373,7 +388,7 @@ export function insertItem(model: LayoutModel, item: LayoutItem, target: MoveTar
     });
   }
 
-  return { ...model, rows: rebalance(rows) };
+  return { ...model, rows };
 }
 
 export function setRowHeight(model: LayoutModel, rowIndex: number, height: number): LayoutModel {
@@ -412,11 +427,17 @@ export function setWeights(model: LayoutModel, rowIndex: number, weights: readon
   }));
 }
 
+export function resetSingleSize(model: LayoutModel, rowIndex: number): LayoutModel {
+  const row = model.rows[rowIndex];
+  if (row?.items.length !== 1 || (row.width === null && row.maxWidthPx === null)) return model;
+  return updateRow(model, rowIndex, current => ({ ...current, width: null, maxWidthPx: null }));
+}
+
 export function setSingleWidth(model: LayoutModel, rowIndex: number, width: number): LayoutModel {
   if (model.rows[rowIndex]?.items.length !== 1 || !Number.isFinite(width)) {
     return model;
   }
-  return updateRow(model, rowIndex, (row) => ({ ...row, width: clampSingleWidth(width) }));
+  return updateRow(model, rowIndex, (row) => ({ ...row, width: clampSingleWidth(width), maxWidthPx: null }));
 }
 
 export function setAlign(model: LayoutModel, rowIndex: number, align: Align): LayoutModel {
@@ -447,8 +468,11 @@ export function setBlockWidth(model: LayoutModel, width: number): LayoutModel {
   if (!Number.isFinite(width)) {
     return model;
   }
-  const value = round(Math.min(maxBlockWidth(model), Math.max(MIN_BLOCK_WIDTH, width)));
-  return { ...model, width: value >= 1 ? null : value };
+  const minimum = isImageFrame(model) ? MIN_SINGLE_WIDTH : MIN_BLOCK_WIDTH;
+  const value = round(Math.min(maxBlockWidth(model), Math.max(minimum, width)));
+  const next = { ...model, width: value >= 1 ? null : value };
+  if (value >= MIN_BLOCK_WIDTH) delete next.imageFrame;
+  return next;
 }
 
 /**
@@ -476,6 +500,20 @@ export function keepSingleSizes(before: LayoutModel, after: LayoutModel, availab
     // the opening comment rounds it, once.
     rows: after.rows.map((row) => (row.items.length === 1 && row.width !== null ? { ...row, width: clampSingleWidth(row.width * ratio) } : row)),
   };
+}
+
+function isImageFrame(model: LayoutModel): boolean {
+  return model.imageFrame === true && model.wrap === null && !hasText(model) && model.rows.length === 1
+    && model.rows[0].items.length === 1 && model.rows[0].items[0].embed.kind === "image";
+}
+
+/** A saved frame share always wins, even when it is below the usual 20% minimum. */
+export function initialImageFrame(model: LayoutModel): boolean {
+  return model.width === null && isImageFrame(model);
+}
+
+export function hasFrameWidth(model: LayoutModel): boolean {
+  return effectiveFrameWidth(model) !== null || initialImageFrame(model);
 }
 
 /** The widest a layout may be: full width, or MAX_WRAP_WIDTH with text beside it. */
@@ -611,7 +649,7 @@ export function scaleRows(
         return { ...row, items, height: clampHeight(base * factor) };
       }
       const current = row.width ?? singleWidths?.[index] ?? null;
-      return { ...row, items, ...(singleWidths && current !== null ? { width: clampSingleWidth(round(current * singleWidthFactor)) } : {}) };
+      return { ...row, items, ...(singleWidths && current !== null ? { maxWidthPx: null, width: clampSingleWidth(round(current * singleWidthFactor)) } : {}) };
     }),
   };
 }
@@ -676,24 +714,18 @@ export function setBlockCaption(model: LayoutModel, caption: CaptionSettings): L
   return { ...model, caption: text ? { ...caption, text } : null };
 }
 
-/** Splits rows with more than MAX_EMBEDS_PER_ROW items; the extra rows keep the row's height. */
-function rebalance(rows: LayoutRow[]): LayoutRow[] {
-  return rows.flatMap((row) => {
-    if (row.items.length <= MAX_EMBEDS_PER_ROW) {
-      return [row];
-    }
-
-    const chunks: LayoutRow[] = [];
-    for (let start = 0; start < row.items.length; start += MAX_EMBEDS_PER_ROW) {
-      const items = row.items.slice(start, start + MAX_EMBEDS_PER_ROW);
-      chunks.push(start === 0 ? { ...row, items } : { ...rowLike(row), items });
-    }
-    return chunks;
-  });
+/** Only the receiving row can grow. Keep wider rows intact when editing another row. */
+function insertBeside(rows: LayoutRow[], index: number, at: number, item: LayoutItem, capacity: number): void {
+  const row = rows[index];
+  row.items.splice(at, 0, item);
+  row.maxWidthPx = null;
+  if (row.items.length > capacity) {
+    rows.splice(index + 1, 0, { ...rowLike(row), items: row.items.splice(capacity) });
+  }
 }
 
-function rowLike(row: LayoutRow): LayoutRow {
-  return { items: [], height: row.height, width: null, align: null, offset: null, captionAlign: row.captionAlign, extra: {} };
+export function rowLike(row: LayoutRow): LayoutRow {
+  return { items: [], height: row.height, width: null, maxWidthPx: null, align: null, offset: null, captionAlign: row.captionAlign, extra: {} };
 }
 
 function averageWeight(row: LayoutRow): number | null {

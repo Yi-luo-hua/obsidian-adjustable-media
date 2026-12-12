@@ -131,3 +131,26 @@ test("image menu refuses non-text contexts, nested structures and existing layou
   ] as const) assert.equal(planWrapImage(lines, line, lines[line]!.indexOf("![[")), null);
   assert.equal(planWrapImage(["前文![[a.png]]"], 0, 0), null);
 });
+
+test("standalone, selected and inline images keep identical defaults and original embed text", () => {
+  const defaults = { align: "left", maxWidthPx: 600 } as const;
+  for (const raw of ["![[a.png]]", "![](https://example.org/image/42)", "![[a.png|300]]", "![[a.png|900]]"]) {
+    for (const change of [planWrapImage([raw], 0, 0, defaults), planWrapSelection([raw], 0, 0, defaults),
+      planWrapImage([`before ${raw} after`], 0, 7, defaults)]) {
+      assert.ok(change);
+      const block = findV2Blocks(change.replacement)[0];
+      assert.deepEqual(block.meta.extra, { imageFrame: true, align: "left" });
+      assert.deepEqual(block.meta.rows, [raw.includes("|") ? { align: "left" } : { align: "left", maxWidthPx: 600 }]);
+      assert.equal(block.rows[0].embeds[0].raw, raw);
+    }
+  }
+  const cases = [["text"], ["side", "![[a.png]]"], ["![[a.png]] ![[b.jpg]]"], ["![[a.mp4]]"], ["![[a.excalidraw]]"],
+    ["![[a.pdf#page=1&rect=0,0,30,40]]"], ['<iframe src="https://example.org"></iframe>'], ["```mermaid", "graph LR", "```"]];
+  for (const lines of cases) {
+    const change = planWrapSelection(lines, 0, lines.length - 1, defaults);
+    assert.ok(change);
+    assert.deepEqual(change, planWrapSelection(lines, 0, lines.length - 1));
+  }
+  assert.equal(planWrapImage(["![[a.png]]"], 0, 0, { align: "center", maxWidthPx: null })?.replacement[0],
+    '<!-- vml {"v":2,"imageFrame":true,"align":"center"} -->');
+});

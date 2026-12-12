@@ -1,7 +1,7 @@
 import { Component, MarkdownRenderer, Modal, type App } from "obsidian";
 import { currentLanguage, t } from "../view/messages.ts";
 import { RELEASE_NOTES_VERSION } from "./releaseState.ts";
-import { RELEASE_NOTES_IMAGE, RELEASE_NOTES_TEXT } from "./releaseContent.ts";
+import { RELEASE_NOTES_TEXT } from "./releaseContent.ts";
 import { attachReleaseExamples } from "./releaseExamples.ts";
 
 /** Update summary bundled with the plugin, available without a network connection. */
@@ -20,16 +20,8 @@ export class ReleaseNotesModal extends Modal {
     contentEl.createEl("p", { cls: "vml-update__hint", text: t("releaseNotesAgain") });
     this.rendering = new Component();
     this.rendering.load();
-    const notes = RELEASE_NOTES_TEXT[currentLanguage()];
-    const image = RELEASE_NOTES_IMAGE.markdown.exec(notes);
-    const markdown = image ? notes.replace(image[0], '<span data-vml-release-image></span>') : notes;
-    void MarkdownRenderer.render(this.app, markdown, body, "", this.rendering)
+    void MarkdownRenderer.render(this.app, RELEASE_NOTES_TEXT[currentLanguage()], body, "", this.rendering)
       .then(() => {
-        if (image) {
-          body.querySelector("[data-vml-release-image]")?.createEl("img", {
-            attr: { alt: image[1], src: RELEASE_NOTES_IMAGE.src },
-          });
-        }
         attachReleaseExamples(body, this.app, () => this.close());
         const sponsor = body.querySelector('a[href="https://yi-luo-hua.github.io/sponsor-me/"]');
         if (!sponsor) return;

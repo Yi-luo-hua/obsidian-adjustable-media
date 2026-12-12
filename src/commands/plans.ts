@@ -1,5 +1,5 @@
-import { findV2Blocks, hasSideText, isTextBlock, markMediaRow, readEmbedRow, readMediaEmbeds, readStandaloneWebFrame, serializeBlock, serializeRow, MAX_EMBEDS_PER_ROW, type V2Block, type V2Meta } from "../format/v2.ts";
-import { planWrap } from "../input/insertion.ts";
+import { findV2Blocks, hasSideText, isTextBlock, markMediaRow, readEmbedRow, readMediaEmbeds, readStandaloneWebFrame, serializeBlock, serializeRow, DEFAULT_EMBEDS_PER_ROW, type V2Block, type V2Meta } from "../format/v2.ts";
+import { planWrap, singleImageMeta, type SingleImageDefaults } from "../input/insertion.ts";
 import { isEditable, planMergeTextAndMedia, wrapLines, type BlockEdit, type LineChange } from "../layout/edits.ts";
 import { metaFromModel, modelFromBlock, rowEmbeds } from "../layout/model.ts";
 import { fencedCodeBlocks, scanMarkdownContainers, scanMarkdownLines } from "../markdown/lineContext.ts";
@@ -15,7 +15,7 @@ import { fencedCodeBlocks, scanMarkdownContainers, scanMarkdownLines } from "../
  * new block reads back as one that can be edited, with exactly these lines in it: a code fence the
  * selection only starts, for one, would take the closing comment in.
  */
-export function planWrapSelection(lines: readonly string[], fromLine: number, toLine: number): LineChange | null {
+export function planWrapSelection(lines: readonly string[], fromLine: number, toLine: number, defaults?: SingleImageDefaults): LineChange | null {
   const targets: number[] = [];
   for (let line = Math.min(fromLine, toLine); line <= Math.max(fromLine, toLine); line += 1) {
     if ((lines[line] ?? "").trim() !== "") {
@@ -42,7 +42,7 @@ export function planWrapSelection(lines: readonly string[], fromLine: number, to
   const containedWeb = hasWeb && targets.some(line => !containers[line]
     && (readStandaloneWebFrame(lines, line) !== null || readMediaEmbeds(text(line), line).some(embed => embed.kind === "web")));
   if (!hasWeb && targets.every(isMedia)) {
-    return planWrap(lines, targets, { mergeWithPrevious: false });
+    return planWrap(lines, targets, { mergeWithPrevious: false, defaults });
   }
 
   const contexts = scanMarkdownLines(lines);
@@ -89,7 +89,7 @@ export function planWrapSelection(lines: readonly string[], fromLine: number, to
         const model = modelFromBlock(block), items = model.rows.flatMap(row => row.items);
         const prototype = model.rows[0];
         model.rows = [];
-        for (let index = 0; index < items.length; index += MAX_EMBEDS_PER_ROW) model.rows.push({ ...prototype, items: items.slice(index, index + MAX_EMBEDS_PER_ROW) });
+        for (let index = 0; index < items.length; index += DEFAULT_EMBEDS_PER_ROW) model.rows.push({ ...prototype, items: items.slice(index, index + DEFAULT_EMBEDS_PER_ROW) });
         return { from: first, to: last, replacement: serializeBlock(metaFromModel(model), rowEmbeds(model)) };
       }
       return { from: first, to: last, replacement };
@@ -102,7 +102,7 @@ const TEXT_META: V2Meta = { rows: [], extra: { type: "text" } };
 const INDENTED = /^[ \t]/;
 
 /** The image menu targets an embed, whereas the selection command deliberately wraps whole lines. */
-export function planWrapImage(lines: readonly string[], line: number, column: number): LineChange | null {
+export function planWrapImage(lines: readonly string[], line: number, column: number, defaults?: SingleImageDefaults): LineChange | null {
   const text = stripCarriageReturn(lines[line] ?? "");
   const contexts = scanMarkdownLines(lines);
   const blocks = findV2Blocks(lines, contexts);
@@ -111,14 +111,14 @@ export function planWrapImage(lines: readonly string[], line: number, column: nu
   const embed = readMediaEmbeds(text, line, true).find(item => item.from <= column && column < item.to);
   if (!embed) return null;
   // Retain the existing behaviour for a row consisting entirely of media.
-  if (readEmbedRow(text, line, true)) return planWrapSelection(lines, line, line);
+  if (readEmbedRow(text, line, true)) return planWrapSelection(lines, line, line, defaults);
   // A block-level layout cannot split a heading, list item or quoted paragraph.
   if (/^(?:>|#{1,6}(?:\s|$)|(?:[-*+]|\d+[.)])[ \t]|\|)/.test(text)) return null;
   const before = text.slice(0, embed.from);
   const after = text.slice(embed.to);
   const replacement = [
     ...(before ? [before, ""] : []),
-    ...wrapLines([serializeRow([embed])]),
+    ...wrapLines([serializeRow([embed])], singleImageMeta(embed, defaults)),
     ...(after ? ["", after] : []),
   ];
   const result = findV2Blocks([...lines.slice(0, line), ...replacement, ...lines.slice(line + 1)]);
@@ -197,8 +197,11 @@ export function planMergeWithNext(lines: readonly string[], line: number): LineC
 
 /** Whether every block setting of `next` is set the same way in `first`, which the merged block keeps. */
 function settingsKept(first: V2Block, next: V2Block): boolean {
+  // The initial frame disappears when the image becomes one row of a multi-row block.
+  const initial = next.meta.extra.imageFrame === true && next.meta.extra.width === undefined;
   return Object.entries(next.meta.extra).every(([key, value]) =>
-    (next.meta.version === 3 && key === "kind" && first.meta.extra.kind === undefined)
+    (initial && (key === "imageFrame" || (key === "align" && value === (next.meta.rows[0]?.align ?? "center"))))
+    || (next.meta.version === 3 && key === "kind" && first.meta.extra.kind === undefined)
     || JSON.stringify(first.meta.extra[key]) === JSON.stringify(value));
 }
 

@@ -467,9 +467,43 @@ const MESSAGES = {
     en: "Convert dropped and pasted media",
   },
   settingAutoConvertDesc: {
-    zh: "开启后，拖入或粘贴图片、视频时，新插入的那几行会自动包成布局块；紧跟在已有布局块后面时并入那个块。只处理新插入的行，不会改动笔记的其他内容。",
-    en: "When on, media you drop or paste is wrapped in a layout block, or joins the layout block right above it. Only the newly inserted lines are touched.",
+    zh: "自动将拖入或粘贴的图片、视频包成布局块。单独粘贴整行图片嵌入也会转换，混有正文时保持原样。默认追加到紧邻上方可合并的布局。",
+    en: "Wrap dropped or pasted media, including pasted lines containing only image embeds. Mixed text stays unchanged. Media joins the layout above when possible.",
   },
+  settingAutoConvertAppend: {
+    zh: "追加连续插入的单张图片",
+    en: "Append consecutive single images",
+  },
+  settingAutoConvertAppendDesc: {
+    zh: "开启自动转换后，关闭此选项可让每次粘贴或拖入的单张图片独立成块。多张图片或视频仍可追加到上方布局。",
+    en: "With automatic conversion on, turn this off to give each single image you paste or drop its own layout. Groups of images and videos can still join the layout above.",
+  },
+  settingAutoConvertAppendLimit: {
+    zh: "连续追加时每行图片上限",
+    en: "Maximum images per row when appending",
+  },
+  settingAutoConvertAppendLimitDesc: {
+    zh: "逐张粘贴或拖入图片时，达到上限后在同一布局块内另起一行。每行可选 1～8 张，默认 4 张。已有行和批量插入不受影响。",
+    en: "When you paste or drop one image at a time, start a new row in the same layout after this many images. Choose 1–8 images per row (default 4). Existing rows and batch inserts stay unchanged.",
+  },
+  settingDefaultImageAlign: {
+    zh: "默认单图对齐",
+    en: "Default single-image alignment",
+  },
+  settingDefaultImageAlignDesc: {
+    zh: "手动包装单张图片时使用此对齐方式。开启自动转换后，也用于拖入或粘贴单张图片新建的布局。",
+    en: "Align new single-image layouts when wrapping manually or, with automatic conversion on, when dropping or pasting an image.",
+  },
+  settingDefaultImageMaxWidth: {
+    zh: "默认单图最大宽度",
+    en: "Default single-image maximum width",
+  },
+  settingDefaultImageMaxWidthDesc: {
+    zh: "手动包装单张图片，或开启自动转换后拖入、粘贴单张图片新建布局时生效。范围为 50～4000 像素，留空表示不限制。嵌入自带的宽度优先。",
+    en: "Limit new single-image layouts when wrapping manually or, with automatic conversion on, when dropping or pasting an image. Enter 50–4000 pixels or leave blank for no limit. An embed’s own width takes precedence.",
+  },
+  noLimit: { zh: "不限制", en: "No limit" },
+  resetImageSize: { zh: "恢复嵌入尺寸", en: "Reset embed size" },
   settingRefLanguage: {
     zh: "图表编号的语言",
     en: "Language of figure and table numbers",

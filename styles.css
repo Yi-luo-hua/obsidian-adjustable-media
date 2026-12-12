@@ -737,6 +737,10 @@
   contain: inline-size;
 }
 
+.vml-row--single .vml-item--max-sized:not(.vml-item--sized) {
+  max-width: min(100%, var(--vml-item-max-width));
+}
+
 .vml-item--sized {
   width: var(--vml-item-width);
 }

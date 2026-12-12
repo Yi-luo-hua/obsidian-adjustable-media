@@ -1,7 +1,7 @@
 import { MarkdownRenderer, type App, type Component } from "obsidian";
 
 import { DEFAULT_COLUMN_GAP, DEFAULT_ROW_HEIGHT, pdfRegion, pdfRegionSize, type Align, type CaptionSettings, type TextSide } from "../format/v2.ts";
-import { effectiveFrameWidth, effectiveWidth, frameOffset, hasTextColumns, isTextOnly, rowOffset, shownCaption, webHeight, type LayoutItem, type LayoutModel, type LayoutRow } from "../layout/model.ts";
+import { effectiveFrameWidth, effectiveWidth, frameOffset, hasTextColumns, initialImageFrame, isTextOnly, rowOffset, shownCaption, webHeight, type LayoutItem, type LayoutModel, type LayoutRow } from "../layout/model.ts";
 import { multiRowGeometry, normalizeFlexGrows } from "../layout/rowGeometry.ts";
 import { markCaptions, numbered, numberTextNodes, type RefContext } from "./crossrefView.ts";
 import { canonicalMediaKey } from "../layout/mediaUrl.ts";
@@ -248,10 +248,11 @@ function renderMarkdown(el: HTMLElement, markdown: string, options: LayoutViewOp
  */
 export function applySizing(root: HTMLElement, model: LayoutModel): void {
   const width = effectiveFrameWidth(model);
-  root.toggleClass("vml-layout--sized", width !== null);
-  root.setCssProps({ "--vml-block-width": width === null ? "" : `${width * 100}%` });
+  const frame = initialImageFrame(model) ? initialImageWidth(model.rows[0]) : width === null ? "" : `${width * 100}%`;
+  root.toggleClass("vml-layout--sized", !!frame);
+  root.setCssProps({ "--vml-block-width": frame });
   root.setCssProps({ "--vml-media-width": hasTextColumns(model) ? `${(effectiveWidth(model) ?? 0.4) * 100}%` : "" });
-  const positioned = width !== null && model.wrap === null;
+  const positioned = !!frame && model.wrap === null;
   root.toggleClass("vml-layout--positioned", positioned);
   root.setCssProps({ "--vml-frame-offset": positioned ? String(frameOffset(model, layoutAlign)) : "" });
 
@@ -278,8 +279,10 @@ export function applySizing(root: HTMLElement, model: LayoutModel): void {
     }
     rowEl.setCssProps({ "--vml-offset": String(rowOffset(row)) });
     const width = singleWidth(row, item);
+    const maxWidth = width === null && row.maxWidthPx !== null ? `${row.maxWidthPx}px` : null;
+    itemEl.toggleClass("vml-item--max-sized", maxWidth !== null);
     itemEl.toggleClass("vml-item--sized", width !== null);
-    itemEl.setCssProps({ "--vml-item-width": width ?? "" });
+    itemEl.setCssProps({ "--vml-item-width": width ?? "", "--vml-item-max-width": maxWidth ?? "" });
   }
 }
 
@@ -491,7 +494,14 @@ function renderItem(rowEl: HTMLElement, row: LayoutRow, item: LayoutItem, index:
         attr: { alt: item.embed.alt || item.embed.target, draggable: "false", src: displayUrl, ...size },
       });
       mediaKeys.set(img, sizeKey);
+      // Keep the intrinsic width available when undo restores the initial frame on a reused widget.
+      const frame = single && !item.embed.nativeWidth ? rowEl.parentElement : null;
+      const rememberInitialWidth = (width: number) => frame?.setCssProps({ "--vml-initial-image-width": `${width}px` });
+      if (known) rememberInitialWidth(known.width);
+      let firstLoad = true;
       const onLoad = (): void => {
+        if (firstLoad) rememberInitialWidth(img.naturalWidth);
+        firstLoad = false;
         remember(itemEl, img, sizeKey, img.naturalWidth, img.naturalHeight, !single, !options.staticExport);
       };
       if (options.staticExport) {
@@ -658,6 +668,13 @@ function useSize(itemEl: HTMLElement, media: HTMLElement, size: MediaSize, share
   }
   // A single item at its natural size takes the media's width, capped at the row's.
   media.setCssProps({ "--vml-natural-width": `${size.width}px` });
+}
+
+function initialImageWidth(row: LayoutRow): string {
+  const explicit = row.items[0].embed.nativeWidth;
+  if (explicit) return `min(100%, ${explicit}px)`;
+  const limit = row.maxWidthPx === null ? "" : `${row.maxWidthPx}px, `;
+  return `min(100%, ${limit}var(--vml-initial-image-width, 100%))`;
 }
 
 function singleWidth(row: LayoutRow, item: LayoutItem): string | null {

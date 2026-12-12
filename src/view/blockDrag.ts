@@ -6,7 +6,7 @@ import { blockIdentity, identifyBlock } from "../layout/blockIdentity.ts";
 import { isEditable, planDetachTextColumn, planMergeTextAndMedia, planModelEdit, planSwapTextSides } from "../layout/edits.ts";
 import { blockMergeDrop, positionOffset, textColumnSwapTarget, wrapZone, wrappedDrop, type BlockMergePlan } from "../layout/geometry.ts";
 import { visualWrapSkip } from "../layout/floatOrder.ts";
-import { effectiveFrameWidth, effectiveWidth, frameOffset, hasTextColumns, isTextOnly, setFramePosition, setWrap } from "../layout/model.ts";
+import { hasFrameWidth, effectiveWidth, frameOffset, hasTextColumns, isTextOnly, setFramePosition, setWrap } from "../layout/model.ts";
 import { blockForMove, isSamePlace, moveGaps, pickGap, placeAboveEarlierFloats, planPlacement, type GapTop, type Placement } from "../layout/placement.ts";
 import { createDragGhost } from "./dragGhost.ts";
 import { DRAG_THRESHOLD, commitEdits, layoutContextOf, swallowNextClick, type LayoutContext } from "./interactions.ts";
@@ -289,7 +289,7 @@ function startMove(view: EditorView, root: HTMLElement, context: LayoutContext, 
   const currentVisualSkip = movingIndex < 0 ? model.skip ?? 0 : visualWrapSkip(lines, movingBlocks, movingIndex);
   const layout = root.getBoundingClientRect();
   const travel = (root.parentElement?.getBoundingClientRect().width ?? 0) - layout.width;
-  const canSlide = model.wrap === null && effectiveFrameWidth(model) !== null && travel > 0;
+  const canSlide = model.wrap === null && hasFrameWidth(model) && travel > 0;
   const initialOffset = frameOffset(model, defaultLayoutAlign());
   const ghost = createDragGhost(doc, root.querySelector(".vml-item__media"));
   const indicator = createDropIndicator(doc);

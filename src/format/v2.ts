@@ -104,6 +104,7 @@ export interface ResolvedRow {
   widths: number[];
   /** Share of the container width for a single-embed row; null means natural size. */
   width: number | null;
+  maxWidthPx: number | null;
   align: Align;
   captions: Array<string | null>;
   captionAlign: CaptionAlign;
@@ -111,9 +112,13 @@ export interface ResolvedRow {
 
 export const CLOSE_LINE = "<!-- /vml -->";
 export const DEFAULT_ROW_HEIGHT = 220;
+export const MIN_IMAGE_MAX_WIDTH = 50;
+export const MAX_IMAGE_MAX_WIDTH = 4000;
+
 export const MIN_ROW_HEIGHT = 80;
 export const MAX_ROW_HEIGHT = 900;
-export const MAX_EMBEDS_PER_ROW = 4;
+export const DEFAULT_EMBEDS_PER_ROW = 4;
+export const MAX_APPENDED_IMAGES_PER_ROW = 8;
 export const MIN_BLOCK_WIDTH = 0.2;
 /** Smallest positive single-row width at the opener's three-decimal precision. */
 export const MIN_SINGLE_WIDTH = 0.001;
@@ -227,6 +232,7 @@ export function resolveRowMeta(meta: V2RowMeta, embedCount: number): ResolvedRow
     height: settings.height ?? DEFAULT_ROW_HEIGHT,
     widths: settings.widths ?? new Array<number>(embedCount).fill(1),
     width: settings.width,
+    maxWidthPx: settings.width !== null ? null : settings.maxWidthPx,
     align: settings.align ?? "center",
     captions: settings.captions ?? new Array<string | null>(embedCount).fill(null),
     captionAlign: settings.captionAlign ?? "left",
@@ -238,6 +244,7 @@ export interface RowSettings {
   height: number | null;
   widths: number[] | null;
   width: number | null;
+  maxWidthPx: number | null;
   align: Align | null;
   /** Free horizontal position of a single item; takes precedence over align. */
   offset: number | null;
@@ -248,16 +255,19 @@ export interface RowSettings {
   extra: V2RowMeta;
 }
 
-const ROW_KEYS = new Set(["height", "widths", "width", "align", "offset", "captions", "captionAlign", "captionScales"]);
+const ROW_KEYS = new Set(["height", "widths", "width", "maxWidthPx", "align", "offset", "captions", "captionAlign", "captionScales"]);
 
 export function readRowMeta(meta: V2RowMeta, embedCount: number): RowSettings {
   const height = finiteNumber(meta.height);
   const width = finiteNumber(meta.width);
+  const maxWidth = finiteNumber(meta.maxWidthPx);
 
   return {
     height: height === null ? null : clamp(Math.round(height), MIN_ROW_HEIGHT, MAX_ROW_HEIGHT),
     widths: positiveNumbers(meta.widths, embedCount),
     width: embedCount === 1 && width !== null && width >= MIN_SINGLE_WIDTH && width <= 1 ? width : null,
+    maxWidthPx: embedCount === 1 && maxWidth !== null && maxWidth > 0
+      ? clamp(Math.round(maxWidth), MIN_IMAGE_MAX_WIDTH, MAX_IMAGE_MAX_WIDTH) : null,
     align: embedCount === 1 && isAlign(meta.align) ? meta.align : null,
     offset: embedCount === 1 ? readOffset(meta.offset) : null,
     captions: captionList(meta.captions, embedCount),
@@ -270,9 +280,9 @@ export function readRowMeta(meta: V2RowMeta, embedCount: number): RowSettings {
 }
 
 /** The block's share of the container width (top-level `width`); null when unset, invalid or full. */
-export function readBlockWidth(value: unknown): number | null {
+export function readBlockWidth(value: unknown, minimum = MIN_BLOCK_WIDTH): number | null {
   const width = finiteNumber(value);
-  return width !== null && width >= MIN_BLOCK_WIDTH && width < 1 ? width : null;
+  return width !== null && width >= minimum && width < 1 ? width : null;
 }
 
 /** The side the block floats to with text wrapping around it (top-level `wrap`); null when unset or invalid. */
@@ -321,7 +331,7 @@ export function readTextSize(value: unknown): number | null {
 
 /** Where a narrow, non-floating layout sits (top-level `align`); null follows the plugin setting. */
 export function readBlockAlign(value: unknown): Align | null {
-  return value === "left" || value === "center" || value === "right" ? value : null;
+  return isAlign(value) ? value : null;
 }
 
 /** The share of the available horizontal space to leave on the left. */
@@ -696,7 +706,7 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-function isAlign(value: unknown): value is Align {
+export function isAlign(value: unknown): value is Align {
   return value === "left" || value === "center" || value === "right";
 }
 

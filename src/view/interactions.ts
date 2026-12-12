@@ -9,7 +9,9 @@ import {
   canAddText,
   effectiveWidth,
   effectiveFrameWidth,
+  hasFrameWidth,
   hasTextColumns,
+  initialImageFrame,
   insertItem,
   isTextOnly,
   keepSingleSizes,
@@ -30,6 +32,7 @@ import {
   setWebHeight,
   webHeight,
   rowHeightForResize,
+  resetSingleSize,
   setSingleWidth,
   setTextLayout,
   setValign,
@@ -632,6 +635,15 @@ function singleMediaWidth(itemEl: HTMLElement): number {
   return itemEl.querySelector<HTMLElement>(":scope > .vml-item__media")?.getBoundingClientRect().width || itemEl.getBoundingClientRect().width;
 }
 
+/** Capture the initial frame in the same edit as the first independent image resize. */
+function fixedImageFrame(model: LayoutModel, item: HTMLElement | undefined): LayoutModel {
+  if (!initialImageFrame(model)) return model;
+  const root = item?.closest<HTMLElement>(".vml-layout");
+  if (!root) return model;
+  const { available } = measureFrame(root, root);
+  return available > 0 ? setBlockWidth(model, root.getBoundingClientRect().width / available) : model;
+}
+
 function setUpWidthHandle(rowEl: HTMLElement, itemEl: HTMLElement, row: number, offset: number, context: LayoutContext): void {
   const handle = itemEl.createDiv({ cls: "vml-handle vml-item__width-handle", attr: { "aria-label": t("resizeWidth"), role: "separator" } });
   // As the width changes, the free space shrinks on both sides in the ratio of the position: the
@@ -650,11 +662,15 @@ function setUpWidthHandle(rowEl: HTMLElement, itemEl: HTMLElement, row: number, 
     const rowWidth = rowEl.getBoundingClientRect().width;
     const startWidth = singleMediaWidth(itemEl);
     if (!(rowWidth > 0 && startWidth > 0)) return;
+    const frame = fixedImageFrame(context.model, itemEl);
     const startWidthProp = itemEl.style.getPropertyValue("--vml-item-width");
     const wasSized = itemEl.hasClass("vml-item--sized");
+    const wasMaxSized = itemEl.hasClass("vml-item--max-sized");
+    const startMaxWidthProp = itemEl.style.getPropertyValue("--vml-item-max-width");
     const restore = (): void => {
-      itemEl.setCssProps({ "--vml-item-width": startWidthProp });
       itemEl.toggleClass("vml-item--sized", wasSized);
+      itemEl.toggleClass("vml-item--max-sized", wasMaxSized);
+      itemEl.setCssProps({ "--vml-item-width": startWidthProp, "--vml-item-max-width": startMaxWidthProp });
     };
     let fraction: number | null = null;
     handle.addClass("is-active");
@@ -669,13 +685,14 @@ function setUpWidthHandle(rowEl: HTMLElement, itemEl: HTMLElement, row: number, 
           return;
         }
         fraction = width / rowWidth;
+        itemEl.removeClass("vml-item--max-sized");
         itemEl.addClass("vml-item--sized");
-        itemEl.setCssProps({ "--vml-item-width": `${fraction * 100}%` });
+        itemEl.setCssProps({ "--vml-item-max-width": "", "--vml-item-width": `${fraction * 100}%` });
       },
       onEnd() {
         handle.removeClass("is-active");
         if (fraction !== null) {
-          void commitEdits(context.app, context.sourcePath, [planModelEdit(context.block, setSingleWidth(context.model, row, round(fraction)))], context)
+          void commitEdits(context.app, context.sourcePath, [planModelEdit(context.block, setSingleWidth(frame, row, round(fraction)))], context)
             .then(changed => { if (!changed) restore(); });
         }
       },
@@ -913,6 +930,9 @@ function resizeBlock(root: HTMLElement, box: HTMLElement, handle: HTMLElement, e
   }
   const outerColumns = box === root && hasTextColumns(context.model);
   const startWidth = (outerColumns ? effectiveFrameWidth(context.model) : effectiveWidth(context.model)) ?? Math.min(1, rect.width / available);
+  const fixed = initialImageFrame(context.model) ? setBlockWidth(context.model, startWidth) : context.model;
+  // Keep the ordinary drag limit without forcing an already smaller image up to 20%.
+  const minimum = Math.min(MIN_BLOCK_WIDTH, startWidth);
   const rowEls = Array.from(root.querySelectorAll<HTMLElement>(".vml-row"));
   const rowsHeight = rowEls.reduce((sum, rowEl) => sum + rowEl.getBoundingClientRect().height, 0);
   // Single items without a stored width scale from the share of their row they take up now.
@@ -929,7 +949,6 @@ function resizeBlock(root: HTMLElement, box: HTMLElement, handle: HTMLElement, e
   });
 
   let next = context.model;
-  let moved = false;
   const done = (): void => {
     handle.removeClass("is-active");
     root.removeClass("vml-layout--resizing");
@@ -939,27 +958,31 @@ function resizeBlock(root: HTMLElement, box: HTMLElement, handle: HTMLElement, e
 
   trackPointer(handle, start, {
     onMove(move) {
-      moved = true;
       const dx = (move.clientX - start.clientX) * direction;
       const dy = move.clientY - start.clientY;
-      if (edge === "right") {
-        next = outerColumns
-          ? setFrameWidth(context.model, (rect.width + dx) / available)
-          : keepSingleSizes(context.model, setBlockWidth(context.model, (rect.width + dx) / available), available, inset);
+      // No effective resize must preserve the original sizing mode, including pixel caps.
+      if ((edge === "bottom" ? dy : dx) === 0) {
+        next = context.model;
+      } else if (edge === "right") {
+        const width = Math.max(minimum, (rect.width + dx) / available);
+        next = outerColumns ? setFrameWidth(context.model, width)
+          : keepSingleSizes(fixed, setBlockWidth(fixed, width), available, inset);
+        if (initialImageFrame(context.model) && next.width === fixed.width) next = context.model;
       } else if (edge === "bottom") {
         const scale = clamp(rowsHeight > 0 ? (rowsHeight + dy) / rowsHeight : 1, MIN_SCALE, MAX_SCALE);
-        next = scaleRows(context.model, scale, singleWidths, scale, renderedRowHeights);
+        next = scale === 1 ? context.model : scaleRows(fixed, scale, singleWidths, scale, renderedRowHeights);
       } else {
         // The layout's width stays within its limits, so the rows scale by the same factor as it.
         const widest = (outerColumns ? 1 : maxBlockWidth(context.model)) / startWidth;
-        const scale = clamp((rect.width + dx) / rect.width, Math.max(MIN_SCALE, MIN_BLOCK_WIDTH / startWidth), Math.min(MAX_SCALE, widest));
-        next = scaleRows((outerColumns ? setFrameWidth : setBlockWidth)(context.model, startWidth * scale), scale, singleWidths, 1, renderedRowHeights);
+        const scale = clamp((rect.width + dx) / rect.width, Math.max(MIN_SCALE, minimum / startWidth), Math.min(MAX_SCALE, widest));
+        next = scale === 1 ? context.model
+          : scaleRows((outerColumns ? setFrameWidth : setBlockWidth)(context.model, startWidth * scale), scale, singleWidths, 1, renderedRowHeights);
       }
       applySizing(root, next);
     },
     onEnd() {
       done();
-      if (!moved) {
+      if (next === context.model) {
         return;
       }
       void commitEdits(context.app, context.sourcePath, [planModelEdit(context.block, next)], context).then((changed) => {
@@ -1074,6 +1097,12 @@ function showItemMenu(
 
   const menu = new Menu();
   addSourceItem(menu, context);
+  if (row.items.length === 1 && (row.width !== null || row.maxWidthPx !== null)) {
+    menu.addItem(entry => entry.setTitle(t("resetImageSize")).setIcon("rotate-ccw").setSection("vml-size").onClick(() => {
+      const frame = fixedImageFrame(context.model, itemEl);
+      void commitEdits(context.app, context.sourcePath, [planModelEdit(context.block, resetSingleSize(frame, position.row))], context);
+    }));
+  }
   if (item.embed.kind === "web") menu.addItem(entry => entry.setTitle(t("resetWebHeight")).setIcon("rotate-ccw")
     .setSection("vml-size").onClick(() => {
       void commitEdits(context.app, context.sourcePath, [planModelEdit(context.block, setWebHeight(context.model, position, null))], context);
@@ -1218,7 +1247,7 @@ function linesAround(context: LayoutContext): LinesAround {
 
 /** Whether a layout stands alone and is narrower than the note, so its place across the note shows. */
 function placeable(model: LayoutModel): boolean {
-  return model.wrap === null && effectiveFrameWidth(model) !== null;
+  return model.wrap === null && hasFrameWidth(model);
 }
 
 /** Opens the settings of the layout's text: columns, alignment, size and the layout's place. */
