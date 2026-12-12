@@ -58,6 +58,8 @@ export function autoConvert(plugin: Plugin, options: () => { enabled: boolean; m
     }
   });
 
+  const collected = (entry: Pending): boolean => entry.expected === null || entry.seen >= entry.expected;
+
   const expect = (view: EditorView, expected: number | null, windowMs: number): void => {
     const path = fileOf(view)?.path;
     if (!options().enabled || !path) {
@@ -65,7 +67,9 @@ export function autoConvert(plugin: Plugin, options: () => { enabled: boolean; m
     }
     const previous = pending.get(path);
     if (previous) {
-      forget(path, previous);
+      // Finish a completed insertion before the next paste can join its line or discard its timer.
+      if (previous.view === view && previous.seen > 0 && collected(previous)) convert(path, previous);
+      else forget(path, previous);
     }
     pending.set(path, { expected, seen: 0, positions: [], deadline: Date.now() + windowMs, view, timer: null });
   };
@@ -130,8 +134,7 @@ export function autoConvert(plugin: Plugin, options: () => { enabled: boolean; m
     }
     // All expected embeds arrived, or their number is unknown: convert shortly after the last one.
     // Otherwise wait for the rest until the deadline.
-    const done = entry.expected === null || entry.seen >= entry.expected;
-    const wait = done ? SETTLE_MS : Math.max(0, entry.deadline - Date.now());
+    const wait = collected(entry) ? SETTLE_MS : Math.max(0, entry.deadline - Date.now());
     entry.timer = window.setTimeout(() => convert(path, entry), wait);
   };
 
