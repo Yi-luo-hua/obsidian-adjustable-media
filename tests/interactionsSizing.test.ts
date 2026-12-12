@@ -830,6 +830,39 @@ test("measureFrame computes box inset from box padding/border rather than a wide
   assert.equal(latestOpener(), '<!-- vml {"v":2,"width":0.6,"rows":[{"height":220},{"width":0.677}]} -->');
 });
 
+test("ineffective drags and returning to the starting size keep a pixel cap without writing", async () => {
+  const { mount, commits } = await createInteractionsHarness();
+  const scene = mount(['<!-- vml {"v":2,"rows":[{"maxWidthPx":550,"align":"left"}]} -->', "![[a.png]]", "<!-- /vml -->"]);
+  const row = scene.root.querySelector(".vml-row")!;
+  const item = row.querySelector(".vml-item")!;
+  scene.container.setRect(800, 400);
+  scene.root.setRect(800, 200);
+  scene.root.clientWidth = 800;
+  row.setRect(800, 200);
+  item.setRect(550, 200);
+  for (const [selector, x, y] of [
+    [".vml-frame__handle--corner", 840, 240], // Already at full width.
+    [".vml-frame__handle--bottom", 840, 200], // Only horizontal movement.
+    [".vml-frame__handle--bottom", 800, 200],
+    [".vml-frame__handle--corner", 800, 200],
+    [".vml-item__width-handle", 800, 200],
+  ] as const) {
+    const handle = scene.root.querySelector(selector)!;
+    handle.dispatch("pointerdown", pointerEvent(800, 200));
+    if (x === 800) {
+      scene.doc.dispatch("pointermove", pointerEvent(720, 180));
+      assert.ok(item.hasClass("vml-item--sized"));
+    }
+    scene.doc.dispatch("pointermove", pointerEvent(x, y));
+    scene.doc.dispatch("pointerup", pointerEvent(x, y));
+    await flushMicrotasks();
+    assert.equal(commits.length, 0, selector);
+    assert.ok(item.hasClass("vml-item--max-sized"));
+    assert.equal(item.props["--vml-item-max-width"], "550px");
+    assert.equal(item.props["--vml-item-width"], "");
+  }
+});
+
 test("single-image width drag releases the cap and restores it on cancel or failed write", async () => {
   const { mount, commits, latestOpener, setWriteResult, layoutView } = await createInteractionsHarness({ writeOk: false });
   const scene = mount(['<!-- vml {"v":2,"rows":[{"maxWidthPx":200,"align":"left"}]} -->', "![[a.png]]", "<!-- /vml -->"]);

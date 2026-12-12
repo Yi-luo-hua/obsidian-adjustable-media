@@ -934,7 +934,6 @@ function resizeBlock(root: HTMLElement, box: HTMLElement, handle: HTMLElement, e
   });
 
   let next = context.model;
-  let moved = false;
   const done = (): void => {
     handle.removeClass("is-active");
     root.removeClass("vml-layout--resizing");
@@ -944,27 +943,30 @@ function resizeBlock(root: HTMLElement, box: HTMLElement, handle: HTMLElement, e
 
   trackPointer(handle, start, {
     onMove(move) {
-      moved = true;
       const dx = (move.clientX - start.clientX) * direction;
       const dy = move.clientY - start.clientY;
-      if (edge === "right") {
+      // No effective resize must preserve the original sizing mode, including pixel caps.
+      if ((edge === "bottom" ? dy : dx) === 0) {
+        next = context.model;
+      } else if (edge === "right") {
         next = outerColumns
           ? setFrameWidth(context.model, (rect.width + dx) / available)
           : keepSingleSizes(context.model, setBlockWidth(context.model, (rect.width + dx) / available), available, inset);
       } else if (edge === "bottom") {
         const scale = clamp(rowsHeight > 0 ? (rowsHeight + dy) / rowsHeight : 1, MIN_SCALE, MAX_SCALE);
-        next = scaleRows(context.model, scale, singleWidths, scale, renderedRowHeights);
+        next = scale === 1 ? context.model : scaleRows(context.model, scale, singleWidths, scale, renderedRowHeights);
       } else {
         // The layout's width stays within its limits, so the rows scale by the same factor as it.
         const widest = (outerColumns ? 1 : maxBlockWidth(context.model)) / startWidth;
         const scale = clamp((rect.width + dx) / rect.width, Math.max(MIN_SCALE, MIN_BLOCK_WIDTH / startWidth), Math.min(MAX_SCALE, widest));
-        next = scaleRows((outerColumns ? setFrameWidth : setBlockWidth)(context.model, startWidth * scale), scale, singleWidths, 1, renderedRowHeights);
+        next = scale === 1 ? context.model
+          : scaleRows((outerColumns ? setFrameWidth : setBlockWidth)(context.model, startWidth * scale), scale, singleWidths, 1, renderedRowHeights);
       }
       applySizing(root, next);
     },
     onEnd() {
       done();
-      if (!moved) {
+      if (next === context.model) {
         return;
       }
       void commitEdits(context.app, context.sourcePath, [planModelEdit(context.block, next)], context).then((changed) => {

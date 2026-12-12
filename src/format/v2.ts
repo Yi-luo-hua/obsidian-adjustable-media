@@ -330,7 +330,7 @@ export function readTextSize(value: unknown): number | null {
 
 /** Where a narrow, non-floating layout sits (top-level `align`); null follows the plugin setting. */
 export function readBlockAlign(value: unknown): Align | null {
-  return value === "left" || value === "center" || value === "right" ? value : null;
+  return isAlign(value) ? value : null;
 }
 
 /** The share of the available horizontal space to leave on the left. */

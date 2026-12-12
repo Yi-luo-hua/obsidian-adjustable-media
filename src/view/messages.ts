@@ -467,16 +467,16 @@ const MESSAGES = {
     en: "Convert dropped and pasted media",
   },
   settingAutoConvertDesc: {
-    zh: "开启后，拖入或粘贴图片、视频时，新插入的那几行会自动包成布局块。只处理新插入的行，不会改动笔记的其他内容。",
-    en: "When on, media you drop or paste is wrapped in a layout block. Only the newly inserted lines are touched.",
+    zh: "自动将拖入或粘贴的图片、视频包成布局块。若紧邻上方的布局可以合并，默认追加到该布局。",
+    en: "Wrap dropped or pasted media in a layout. By default, media joins the layout immediately above when possible.",
   },
   settingAutoConvertAppend: {
     zh: "追加连续插入的单张图片",
     en: "Append consecutive single images",
   },
   settingAutoConvertAppendDesc: {
-    zh: "仅在开启自动转换时生效。关闭后，每次粘贴或拖入单张图片会新建独立布局块，一次拖入多张仍合并成行。",
-    en: "Applies when automatic conversion is on. Turn off to give each single image you paste or drop its own layout. Images dropped together still share rows.",
+    zh: "开启自动转换后，关闭此选项可让每次粘贴或拖入的单张图片独立成块。多张图片或视频仍可追加到上方布局。",
+    en: "With automatic conversion on, turn this off to give each single image you paste or drop its own layout. Groups of images and videos can still join the layout above.",
   },
   settingDefaultImageAlign: {
     zh: "默认单图对齐",
