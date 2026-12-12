@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { history, undo, redo } from "@codemirror/commands";
-import { EditorState, StateField, Transaction, type TransactionSpec } from "@codemirror/state";
+import { EditorState, StateEffect, StateField, Transaction, type TransactionSpec } from "@codemirror/state";
 
 import { lineChangeEdit } from "../src/commands/plans.ts";
 import * as format from "../src/format/v2.ts";
@@ -10,13 +10,22 @@ import { applyEditsToView } from "../src/layout/editorTransaction.ts";
 import type { BlockEdit } from "../src/layout/edits.ts";
 import { mockedModule } from "./support/mockedModule.ts";
 
+const viewport = StateEffect.define<number>({ map: (pos, changes) => changes.mapPos(pos) });
+
 async function harness(initial = "", cursor = initial.length, append = false) {
   let enabled = true;
   let unload: () => void;
   const field = StateField.define({ create: () => ({ file: { path: "test.md" } }), update: value => value });
   const view = {
     state: EditorState.create({ doc: initial, selection: { anchor: cursor }, extensions: [field, history()] }),
-    dispatch(spec: TransactionSpec) { this.state = this.state.update(spec).state; },
+    top: 0,
+    restored: [] as number[],
+    scrollSnapshot() { return viewport.of(this.top); },
+    dispatch(spec: TransactionSpec) {
+      const tr = this.state.update(spec);
+      for (const effect of tr.effects) if (effect.is(viewport)) this.restored.push(effect.value);
+      this.state = tr.state;
+    },
   };
   const timers = new Map<number, () => void>();
   let id = 0;
@@ -32,8 +41,8 @@ async function harness(initial = "", cursor = initial.length, append = false) {
       } },
       "../format/v2.ts": format, "../commands/plans.ts": { lineChangeEdit }, "./insertion.ts": { planWrap },
       "../layout/writeBack.ts": {
-        async writeBlockEdits(_app: unknown, _file: unknown, edits: BlockEdit[]) {
-          return applyEditsToView(view, edits, false, [], true);
+        async writeBlockEdits(_app: unknown, _file: unknown, edits: BlockEdit[], options: { pasteScroll?: StateEffect<unknown> }) {
+          return applyEditsToView(view, edits, false, [], true, options.pasteScroll);
         },
       },
       "../view/messages.ts": {}, "../view/obsidianInternals.ts": {},
@@ -103,6 +112,32 @@ test("image-only Markdown pastes respect widths, batches and consecutive appendi
   assert.equal(view.state.doc.toString(), "<!-- vml -->\n![[a.png]] ![b](https://example.org/b.jpg)\n<!-- /vml -->\n");
 });
 
+test("consecutive image pastes keep the viewport from before the temporary embed scroll", async () => {
+  const prefix = "Heading\n\n";
+  const { view, pasteText } = await harness(prefix + "\n\nTail", prefix.length, true);
+  for (let count = 1; count <= 12; count++) {
+    view.top = count % 2 ? 0 : prefix.length;
+    const before = view.top;
+    pasteText("![[a.png]]");
+    view.top = view.state.selection.main.head;
+    await Promise.resolve();
+    assert.equal(view.restored.length, count);
+    assert.equal(view.restored.at(-1), before);
+    const blocks = format.findV2Blocks(view.state.doc.toString().split("\n"));
+    assert.equal(blocks.length, 1);
+    assert.equal(blocks[0].rows.flatMap(row => row.embeds).length, count);
+    assert.equal(view.state.doc.lineAt(view.state.selection.main.head).number, blocks[0].closeLine + 2);
+  }
+});
+
+test("a paste viewport anchor after the replaced lines maps through the wrap", async () => {
+  const { view, pasteText } = await harness("\n\nTail", 0);
+  view.top = "![[a.png]]\n\n".length;
+  pasteText("![[a.png]]");
+  await Promise.resolve();
+  assert.deepEqual(view.restored, [view.state.doc.toString().indexOf("Tail")]);
+});
+
 test("pastes with prose, partial lines, or protected Markdown stay untouched", async () => {
   for (const [before, text, after] of [
     ["prefix ", "![[a.png]]", ""], ["", "![[a.png]]", " suffix"], ["![[keep.png]]", "![[a.png]]", ""],
@@ -116,6 +151,7 @@ test("pastes with prose, partial lines, or protected Markdown stay untouched", a
     pasteText(text);
     await Promise.resolve();
     assert.equal(view.state.doc.toString(), before + text + after);
+    assert.deepEqual(view.restored, []);
   }
 });
 

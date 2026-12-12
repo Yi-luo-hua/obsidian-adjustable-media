@@ -20,7 +20,8 @@ export const layoutHistoryEffects = invertedEffects.of((tr) => tr.effects.some((
 
 /** Writes a validated layout edit without scrolling to the note's (possibly distant) cursor. */
 export function applyEditsToView(view: LayoutEditor, edits: readonly BlockEdit[], typing = false,
-  readSet: readonly SourceAssertion[] = [], finishWrapping = false): { ok: true } | EditFailure {
+  readSet: readonly SourceAssertion[] = [], finishWrapping = false,
+  pasteScroll?: StateEffect<unknown>): { ok: true } | EditFailure {
   const planned = planOffsetChanges(view.state.doc.toString(), edits, readSet);
   if (!planned.ok) {
     return planned;
@@ -41,13 +42,17 @@ export function applyEditsToView(view: LayoutEditor, edits: readonly BlockEdit[]
       .reduce((sum, change) => sum + change.insert.length - (change.to - change.from), 0);
     selection = { anchor: target.from + shift + afterBlock };
   }
+  const changes = view.state.changes(planned.changes);
+  const effects: StateEffect<unknown>[] = typing ? [] : [layoutGesture.of(null)];
+  const anchor = selection && pasteScroll?.map(changes);
+  if (anchor) effects.push(anchor);
   view.dispatch({
-    changes: planned.changes,
+    changes,
     selection,
     userEvent: typing ? "input.type" : "input.layout",
     // Separate gestures undo separately; consecutive text input keeps its normal grouping.
     annotations: typing ? [] : isolateHistory.of("full"),
-    effects: typing ? [] : layoutGesture.of(null),
+    effects,
     scrollIntoView: false,
   });
   // CodeMirror otherwise derives redo's cursor by mapping the old selection into the opener.

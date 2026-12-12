@@ -129,7 +129,8 @@ export function autoConvert(plugin: Plugin, options: () => { enabled: boolean; m
     },
   }));
 
-  const wrap = (view: EditorView, path: string, lineNumbers: number[]): void => {
+  const wrap = (view: EditorView, path: string, lineNumbers: number[],
+    pasteScroll?: ReturnType<EditorView["scrollSnapshot"]>): void => {
     const { enabled, mergeSingleImageWithPrevious, defaults } = options();
     if (!enabled) {
       return;
@@ -143,7 +144,7 @@ export function autoConvert(plugin: Plugin, options: () => { enabled: boolean; m
       return;
     }
 
-    void writeBlockEdits(plugin.app, file, [lineChangeEdit(lines, change)], { view, finishWrapping: true }).then(result => {
+    void writeBlockEdits(plugin.app, file, [lineChangeEdit(lines, change)], { view, finishWrapping: true, pasteScroll }).then(result => {
       if (!result.ok) new Notice(t("writeNotFound"));
     }).catch(reportWriteError);
   };
@@ -181,9 +182,14 @@ export function autoConvert(plugin: Plugin, options: () => { enabled: boolean; m
     if (paste && options().enabled) {
       const { view } = update;
       const lines = pastedImageLines(paste);
-      if (lines.length) queueMicrotask(() => {
-        if (!unloaded && view.state.doc === paste.newDoc) wrap(view, path, lines);
-      });
+      if (lines.length) {
+        // Capture before CodeMirror scrolls to the temporary embed. By the time the
+        // microtask runs it may have moved a whole image height past the layout.
+        const pasteScroll = view.scrollSnapshot?.();
+        queueMicrotask(() => {
+          if (!unloaded && view.state.doc === paste.newDoc) wrap(view, path, lines, pasteScroll);
+        });
+      }
     }
     const entry = pending.get(path);
     if (!entry) {

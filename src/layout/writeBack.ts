@@ -15,6 +15,8 @@ export interface WriteOptions {
   view?: EditorView;
   typing?: boolean;
   finishWrapping?: boolean;
+  /** Live Preview viewport captured as a pasted image embed arrives. */
+  pasteScroll?: ReturnType<EditorView["scrollSnapshot"]>;
   readSet?: readonly SourceAssertion[];
 }
 
@@ -279,5 +281,5 @@ function writeToView(view: EditorView, edits: readonly BlockEdit[], options: Wri
   const snapshot = snapshotForState(view.state);
   const bound = bindBlockEdits(edits, snapshot?.text === view.state.doc.toString() ? snapshot.blocks : []);
   return bound.ok ? applyEditsToView(view, bound.edits, options.typing, options.readSet,
-    options.finishWrapping && view.state.field(editorLivePreviewField, false)) : bound;
+    options.finishWrapping && view.state.field(editorLivePreviewField, false), options.pasteScroll) : bound;
 }
