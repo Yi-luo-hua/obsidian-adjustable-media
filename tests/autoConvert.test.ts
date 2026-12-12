@@ -65,7 +65,7 @@ test("a second paste during the settling interval keeps both single-image layout
   }
   for (const run of timers.values()) run();
   assert.equal(timers.size, 0);
-  const opener = '<!-- vml {"v":2,"rows":[{"align":"left","maxWidthPx":550}]} -->';
+  const opener = '<!-- vml {"v":2,"imageFrame":true,"align":"left","rows":[{"align":"left","maxWidthPx":550}]} -->';
   assert.equal(view.state.doc.toString(), [opener, "![[a.png]]", "<!-- /vml -->",
     opener, "![[b.png]]", "<!-- /vml -->", ""].join("\n"));
 });
@@ -75,7 +75,7 @@ test("pasted image embeds keep their exact text and undo once to the plain paste
   const raw = "![[image name.png|别名]]";
   pasteText(raw);
   await Promise.resolve();
-  const wrapped = 'before\n\n<!-- vml {"v":2,"rows":[{"align":"left","maxWidthPx":550}]} -->\n' + raw + '\n<!-- /vml -->\n\nafter';
+  const wrapped = 'before\n\n<!-- vml {"v":2,"imageFrame":true,"align":"left","rows":[{"align":"left","maxWidthPx":550}]} -->\n' + raw + '\n<!-- /vml -->\n\nafter';
   assert.equal(view.state.doc.toString(), wrapped);
   const target = () => ({ state: view.state, dispatch: (tr: Transaction) => { view.state = tr.state; } });
   assert.ok(undo(target()));
@@ -89,13 +89,13 @@ test("image-only Markdown pastes respect widths, batches and consecutive appendi
     const { view, pasteText } = await harness("", 0, append);
     pasteText("![Alt|300](folder/pic.jpg)");
     await Promise.resolve();
-    const first = '<!-- vml {"v":2,"rows":[{"align":"left"}]} -->\n![Alt|300](folder/pic.jpg)\n<!-- /vml -->\n';
+    const first = '<!-- vml {"v":2,"imageFrame":true,"align":"left","rows":[{"align":"left"}]} -->\n![Alt|300](folder/pic.jpg)\n<!-- /vml -->\n';
     assert.equal(view.state.doc.toString(), first);
     pasteText("![[next.png]]");
     await Promise.resolve();
     assert.equal(view.state.doc.toString(), append
-      ? "<!-- vml -->\n![Alt|300](folder/pic.jpg) ![[next.png]]\n<!-- /vml -->\n"
-      : first + '<!-- vml {"v":2,"rows":[{"align":"left","maxWidthPx":550}]} -->\n![[next.png]]\n<!-- /vml -->\n');
+      ? "<!-- vml {\"v\":2,\"align\":\"left\"} -->\n![Alt|300](folder/pic.jpg) ![[next.png]]\n<!-- /vml -->\n"
+      : first + '<!-- vml {"v":2,"imageFrame":true,"align":"left","rows":[{"align":"left","maxWidthPx":550}]} -->\n![[next.png]]\n<!-- /vml -->\n');
   }
   const { view, pasteText } = await harness();
   pasteText("![[a.png]]\n\n![b](https://example.org/b.jpg)\n");

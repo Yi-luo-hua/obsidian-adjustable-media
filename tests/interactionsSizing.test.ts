@@ -365,6 +365,70 @@ async function flushMicrotasks(): Promise<void> {
   }
 }
 
+test("only new single-image frames use the intrinsic width, pixel cap or explicit embed width", async () => {
+  const { mount, commits } = await createInteractionsHarness();
+  const lines = ["![[a.png]]", "<!-- /vml -->"];
+  const dims = { "a.png": { w: 180, h: 120 } };
+  const old = mount(['<!-- vml {"v":2,"rows":[{"maxWidthPx":550}]} -->', ...lines], dims);
+  assert.equal(old.root.props["--vml-block-width"], "");
+  const fresh = mount(['<!-- vml {"v":2,"imageFrame":true,"rows":[{"maxWidthPx":550}]} -->', ...lines], dims);
+  assert.equal(fresh.root.props["--vml-block-width"], "min(100%, 550px, var(--vml-initial-image-width, 100%))");
+  assert.equal(fresh.root.props["--vml-initial-image-width"], "180px");
+  const explicit = mount(['<!-- vml {"v":2,"imageFrame":true} -->', "![[a.png|300]]", lines[1]], dims);
+  assert.equal(explicit.root.props["--vml-block-width"], "min(100%, 300px)");
+  assert.equal(commits.length, 0);
+});
+
+test("the first image resize saves the measured frame in the same edit, even for tiny images", async () => {
+  for (const [start, end] of [[550, 300], [60, 50]]) {
+    const { mount, commits, latestOpener, layoutView } = await createInteractionsHarness();
+    const lines = ["![[a.png]]", "<!-- /vml -->"];
+    const scene = mount(['<!-- vml {"v":2,"imageFrame":true,"align":"left","rows":[{"align":"left","maxWidthPx":550}]} -->', ...lines],
+      { "a.png": { w: start === 550 ? 1200 : start, h: 360 } });
+    scene.container.setRect(1000, 500);
+    scene.root.setRect(start, 165);
+    scene.root.clientWidth = start;
+    const row = scene.root.querySelector(".vml-row")!;
+    row.setRect(start, 165);
+    const item = row.querySelector(".vml-item")!;
+    item.setRect(start, 165);
+    const handle = item.querySelector(".vml-item__width-handle")!;
+    handle.dispatch("pointerdown", pointerEvent(start, 100));
+    scene.doc.dispatch("pointermove", pointerEvent(end, 100));
+    scene.doc.dispatch("pointerup", pointerEvent(end, 100));
+    await flushMicrotasks();
+    assert.equal(commits.length, 1);
+    const saved = model.modelFromBlock(format.findV2Blocks([latestOpener()!, ...lines])[0]);
+    assert.equal(saved.width, start / 1000);
+    assert.equal(saved.rows[0].width, Math.round(end / start * 1000) / 1000);
+    assert.equal(saved.rows[0].maxWidthPx, null);
+    assert.equal(model.initialImageFrame(saved), false);
+    const initial = scene.root.props["--vml-block-width"];
+    layoutView.applySizing(scene.root, saved);
+    assert.equal(scene.root.props["--vml-block-width"], `${start / 1000 * 100}%`);
+    layoutView.applySizing(scene.root, scene.layout);
+    assert.equal(scene.root.props["--vml-block-width"], initial);
+  }
+});
+
+test("frame drags keep the usual lower limit without enlarging a tiny new image", async () => {
+  for (const start of [550, 60]) {
+    const { mount, commits, latestOpener } = await createInteractionsHarness();
+    const scene = mount(['<!-- vml {"v":2,"imageFrame":true,"align":"left"} -->', "![[a.png]]", "<!-- /vml -->"]);
+    scene.container.setRect(1000, 500);
+    scene.root.setRect(start, 160);
+    scene.root.clientWidth = start;
+    scene.root.querySelector(".vml-row")!.setRect(start, 160);
+    const handle = scene.root.querySelector(".vml-frame__handle--right")!;
+    handle.dispatch("pointerdown", pointerEvent(start, 100));
+    scene.doc.dispatch("pointermove", pointerEvent(20, 100));
+    scene.doc.dispatch("pointerup", pointerEvent(20, 100));
+    await flushMicrotasks();
+    if (start === 60) assert.equal(commits.length, 0);
+    else assert.equal(latestOpener(), '<!-- vml {"v":2,"width":0.2,"align":"left"} -->');
+  }
+});
+
 test("single-image resize starts from the displayed image rather than its caption width", async () => {
   const { mount, commits, latestOpener, setWriteResult } = await createInteractionsHarness();
   const opener = '<!-- vml {"v":2,"rows":[{"align":"left","captions":["A long caption"],"future":550}]} -->';

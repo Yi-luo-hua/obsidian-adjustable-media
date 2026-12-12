@@ -1,5 +1,5 @@
 import { findV2Blocks, hasSideText, isTextBlock, markMediaRow, readEmbedRow, readMediaEmbeds, readStandaloneWebFrame, serializeBlock, serializeRow, MAX_EMBEDS_PER_ROW, type V2Block, type V2Meta } from "../format/v2.ts";
-import { planWrap, singleImageRowMeta, type SingleImageDefaults } from "../input/insertion.ts";
+import { planWrap, singleImageMeta, type SingleImageDefaults } from "../input/insertion.ts";
 import { isEditable, planMergeTextAndMedia, wrapLines, type BlockEdit, type LineChange } from "../layout/edits.ts";
 import { metaFromModel, modelFromBlock, rowEmbeds } from "../layout/model.ts";
 import { fencedCodeBlocks, scanMarkdownContainers, scanMarkdownLines } from "../markdown/lineContext.ts";
@@ -116,10 +116,9 @@ export function planWrapImage(lines: readonly string[], line: number, column: nu
   if (/^(?:>|#{1,6}(?:\s|$)|(?:[-*+]|\d+[.)])[ \t]|\|)/.test(text)) return null;
   const before = text.slice(0, embed.from);
   const after = text.slice(embed.to);
-  const rowMeta = singleImageRowMeta(embed, defaults);
   const replacement = [
     ...(before ? [before, ""] : []),
-    ...wrapLines([serializeRow([embed])], rowMeta ? { rows: [rowMeta], extra: {} } : undefined),
+    ...wrapLines([serializeRow([embed])], singleImageMeta(embed, defaults)),
     ...(after ? ["", after] : []),
   ];
   const result = findV2Blocks([...lines.slice(0, line), ...replacement, ...lines.slice(line + 1)]);
@@ -198,8 +197,11 @@ export function planMergeWithNext(lines: readonly string[], line: number): LineC
 
 /** Whether every block setting of `next` is set the same way in `first`, which the merged block keeps. */
 function settingsKept(first: V2Block, next: V2Block): boolean {
+  // The initial frame disappears when the image becomes one row of a multi-row block.
+  const initial = next.meta.extra.imageFrame === true && next.meta.extra.width === undefined;
   return Object.entries(next.meta.extra).every(([key, value]) =>
-    (next.meta.version === 3 && key === "kind" && first.meta.extra.kind === undefined)
+    (initial && (key === "imageFrame" || (key === "align" && value === (next.meta.rows[0]?.align ?? "center"))))
+    || (next.meta.version === 3 && key === "kind" && first.meta.extra.kind === undefined)
     || JSON.stringify(first.meta.extra[key]) === JSON.stringify(value));
 }
 

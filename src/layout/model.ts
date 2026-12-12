@@ -62,7 +62,7 @@ export interface LayoutItem {
 /** Size/position settings can update existing media; content and other presentation need a redraw. */
 export function onlySizingDiffers(before: LayoutModel, after: LayoutModel): boolean {
   const content = (model: LayoutModel): unknown => {
-    const { width: _width, frameWidth: _frameWidth, align: _align, frameOffset: _frameOffset, rows, ...rest } = model;
+    const { width: _width, imageFrame: _imageFrame, frameWidth: _frameWidth, align: _align, frameOffset: _frameOffset, rows, ...rest } = model;
     return { ...rest, rows: rows.map(row => {
       const { height: _height, width: _rowWidth, maxWidthPx: _maxWidthPx, align: _rowAlign, offset: _offset, items, ...settings } = row;
       return { ...settings, items: items.map(({ weight: _weight, height: _height, ...item }) => item) };
@@ -105,6 +105,8 @@ export interface LayoutModel {
    * written in the block beside its media).
    */
   width: number | null;
+  /** New single images may start narrower than the usual frame minimum. */
+  imageFrame?: boolean;
   /** Overall width of a media-and-text layout; its media share stays in width. */
   frameWidth: number | null;
   /** The side the layout floats to, with the note's text wrapping around it; null means no wrapping. */
@@ -145,9 +147,11 @@ export type MoveTarget =
 const ALIGN_OFFSETS: ReadonlyArray<readonly [Align, number]> = [["left", 0], ["center", 0.5], ["right", 1]];
 
 export function modelFromBlock(block: V2Block): LayoutModel {
-  const { width, frameWidth, wrap, skip, valign, type, cols, gap, textAlign, size, align, frameOffset, caption, ...rest } = block.meta.extra;
+  const { width, imageFrame, frameWidth, wrap, skip, valign, type, cols, gap, textAlign, size, align, frameOffset, caption, ...rest } = block.meta.extra;
   // A layout with text beside its media does not float; its wrap settings are kept as written.
   const columns = blockHasTextColumns(block);
+  const fitted = imageFrame === true && !columns && !readBlockWrap(wrap) && block.rows.length === 1
+    && block.rows[0].embeds.length === 1 && block.rows[0].embeds[0].kind === "image";
   const extra = columns ? { ...definedOnly({ wrap, skip }), ...rest } : rest;
   return {
     ...(block.meta.version === 3 ? { version: 3 as const } : {}),
@@ -174,7 +178,8 @@ export function modelFromBlock(block: V2Block): LayoutModel {
       };
     }),
     caption: readBlockCaption(caption),
-    width: readBlockWidth(width),
+    ...(fitted ? { imageFrame: true } : {}),
+    width: readBlockWidth(width, fitted ? MIN_SINGLE_WIDTH : MIN_BLOCK_WIDTH),
     frameWidth: readBlockWidth(frameWidth),
     wrap: columns ? null : readBlockWrap(wrap),
     skip: columns ? null : readBlockSkip(skip),
@@ -222,6 +227,8 @@ export function canAddText(model: LayoutModel): boolean {
 export function metaFromModel(model: LayoutModel): V2Meta {
   const mediaItems = model.version === 3 || model.rows.some((row) => row.items.some((item) => item.embed.kind === "mermaid" || item.embed.kind === "web"));
   const { caption } = model;
+  const imageFrame = isImageFrame(model);
+  const width = model.width !== null && model.width < MIN_BLOCK_WIDTH && !imageFrame ? null : model.width;
   return {
     ...(mediaItems ? { version: 3 as const } : {}),
     rows: model.rows.map((row) => {
@@ -258,7 +265,8 @@ export function metaFromModel(model: LayoutModel): V2Meta {
     }),
     extra: {
       ...(mediaItems ? { kind: "media" } : {}),
-      ...(model.width === null ? {} : { width: model.width }),
+      ...(imageFrame ? { imageFrame: true } : {}),
+      ...(width === null ? {} : { width }),
       ...(model.frameWidth === null ? {} : { frameWidth: model.frameWidth }),
       ...(model.wrap === null ? {} : { wrap: model.wrap }),
       // Without wrapping, skip means nothing; without text beside the media, neither does valign.
@@ -458,8 +466,11 @@ export function setBlockWidth(model: LayoutModel, width: number): LayoutModel {
   if (!Number.isFinite(width)) {
     return model;
   }
-  const value = round(Math.min(maxBlockWidth(model), Math.max(MIN_BLOCK_WIDTH, width)));
-  return { ...model, width: value >= 1 ? null : value };
+  const minimum = isImageFrame(model) ? MIN_SINGLE_WIDTH : MIN_BLOCK_WIDTH;
+  const value = round(Math.min(maxBlockWidth(model), Math.max(minimum, width)));
+  const next = { ...model, width: value >= 1 ? null : value };
+  if (value >= MIN_BLOCK_WIDTH) delete next.imageFrame;
+  return next;
 }
 
 /**
@@ -487,6 +498,20 @@ export function keepSingleSizes(before: LayoutModel, after: LayoutModel, availab
     // the opening comment rounds it, once.
     rows: after.rows.map((row) => (row.items.length === 1 && row.width !== null ? { ...row, width: clampSingleWidth(row.width * ratio) } : row)),
   };
+}
+
+function isImageFrame(model: LayoutModel): boolean {
+  return model.imageFrame === true && model.wrap === null && !hasText(model) && model.rows.length === 1
+    && model.rows[0].items.length === 1 && model.rows[0].items[0].embed.kind === "image";
+}
+
+/** A saved frame share always wins, even when it is below the usual 20% minimum. */
+export function initialImageFrame(model: LayoutModel): boolean {
+  return model.width === null && isImageFrame(model);
+}
+
+export function hasFrameWidth(model: LayoutModel): boolean {
+  return effectiveFrameWidth(model) !== null || initialImageFrame(model);
 }
 
 /** The widest a layout may be: full width, or MAX_WRAP_WIDTH with text beside it. */

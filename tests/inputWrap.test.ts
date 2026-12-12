@@ -86,7 +86,7 @@ test("disabling single-image appending keeps batches and single videos eligible 
   const options = { mergeWithPrevious: true, mergeSingleImageWithPrevious: false, defaults: { align: "right", maxWidthPx: 480 } } as const;
   const wrap = (...lines: string[]) => planWrap([...previous, ...lines], lines.map((_, index) => previous.length + index), options);
   assert.deepEqual(wrap("![[b.jpg]]"), { from: 3, to: 3, replacement: [
-    '<!-- vml {"v":2,"rows":[{"align":"right","maxWidthPx":480}]} -->', "![[b.jpg]]", "<!-- /vml -->",
+    '<!-- vml {"v":2,"imageFrame":true,"align":"right","rows":[{"align":"right","maxWidthPx":480}]} -->', "![[b.jpg]]", "<!-- /vml -->",
   ] });
   for (const change of [wrap("![[b.jpg]]", "![[c.jpg]]"), wrap("![[clip.mp4]]")]) {
     assert.equal(change?.from, 0);

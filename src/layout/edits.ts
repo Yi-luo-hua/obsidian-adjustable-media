@@ -131,7 +131,7 @@ function blockReadsBack(
 }
 
 const KNOWN_EXTRA_KEYS = new Set([
-  "width", "frameWidth", "wrap", "skip", "valign", "type", "cols", "gap",
+  "width", "frameWidth", "imageFrame", "wrap", "skip", "valign", "type", "cols", "gap",
   "textAlign", "size", "align", "frameOffset", "caption",
 ]);
 

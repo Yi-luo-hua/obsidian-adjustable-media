@@ -8,12 +8,12 @@ export interface SingleImageDefaults {
   maxWidthPx: number | null;
 }
 
-export function singleImageRowMeta(embed: V2Embed, defaults?: SingleImageDefaults): V2RowMeta | null {
-  if (embed.kind !== "image" || !defaults) return null;
+export function singleImageMeta(embed: V2Embed, defaults?: SingleImageDefaults): V2Meta | undefined {
+  if (embed.kind !== "image" || !defaults) return undefined;
   const meta: V2RowMeta = {};
-  if (defaults.align != null && defaults.align !== "center") meta.align = defaults.align;
+  if (defaults.align !== "center") meta.align = defaults.align;
   if (defaults.maxWidthPx != null && embed.nativeWidth === null) meta.maxWidthPx = defaults.maxWidthPx;
-  return Object.keys(meta).length ? meta : null;
+  return { rows: [meta], extra: { imageFrame: true, align: defaults.align } };
 }
 
 export interface WrapOptions {
@@ -79,10 +79,10 @@ export function planWrap(lines: readonly string[], lineNumbers: readonly number[
   for (let start = 0; start < embeds.length; start += MAX_EMBEDS_PER_ROW) {
     rows.push(embeds.slice(start, start + MAX_EMBEDS_PER_ROW));
   }
-  const rowMeta = embeds.length === 1 ? singleImageRowMeta(embeds[0], options.defaults) : null;
+  const image = singleImage ? singleImageMeta(embeds[0], options.defaults) : undefined;
   const meta: V2Meta = embeds.some(embed => embed.kind === "web")
     ? { version: 3, extra: { kind: "media" }, rows: rows.map(items => ({ items: items.length })) }
-    : { rows: rowMeta ? [rowMeta] : [], extra: {} };
+    : image ?? { rows: [], extra: {} };
   return { from: first, to: last, replacement: serializeBlock(meta, rows) };
 }
 

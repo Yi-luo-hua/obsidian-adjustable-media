@@ -139,6 +139,7 @@ test("standalone, selected and inline images keep identical defaults and origina
       planWrapImage([`before ${raw} after`], 0, 7, defaults)]) {
       assert.ok(change);
       const block = findV2Blocks(change.replacement)[0];
+      assert.deepEqual(block.meta.extra, { imageFrame: true, align: "left" });
       assert.deepEqual(block.meta.rows, [raw.includes("|") ? { align: "left" } : { align: "left", maxWidthPx: 600 }]);
       assert.equal(block.rows[0].embeds[0].raw, raw);
     }
@@ -150,5 +151,6 @@ test("standalone, selected and inline images keep identical defaults and origina
     assert.ok(change);
     assert.deepEqual(change, planWrapSelection(lines, 0, lines.length - 1));
   }
-  assert.equal(planWrapImage(["![[a.png]]"], 0, 0, { align: "center", maxWidthPx: null })?.replacement[0], "<!-- vml -->");
+  assert.equal(planWrapImage(["![[a.png]]"], 0, 0, { align: "center", maxWidthPx: null })?.replacement[0],
+    '<!-- vml {"v":2,"imageFrame":true,"align":"center"} -->');
 });

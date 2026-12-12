@@ -279,9 +279,9 @@ export function readRowMeta(meta: V2RowMeta, embedCount: number): RowSettings {
 }
 
 /** The block's share of the container width (top-level `width`); null when unset, invalid or full. */
-export function readBlockWidth(value: unknown): number | null {
+export function readBlockWidth(value: unknown, minimum = MIN_BLOCK_WIDTH): number | null {
   const width = finiteNumber(value);
-  return width !== null && width >= MIN_BLOCK_WIDTH && width < 1 ? width : null;
+  return width !== null && width >= minimum && width < 1 ? width : null;
 }
 
 /** The side the block floats to with text wrapping around it (top-level `wrap`); null when unset or invalid. */

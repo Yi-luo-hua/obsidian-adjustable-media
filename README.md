@@ -39,7 +39,7 @@ In Obsidian, run **Feature examples** from the command palette for an interactiv
 - **Selection / command**: Select lines and run **Wrap selection in a layout** from the right-click menu or command palette (no default hotkey; bind one in **Settings → Hotkeys**).
 - **Drag into a layout**: Drag standalone images, Mermaid diagrams, Excalidraw handles, or web embed handles from the same note and pane into an existing layout. On touch devices, long-press a standalone Mermaid diagram to drag.
 - **Auto-convert (optional)**: Enable **Convert dropped and pasted media** in settings to automatically wrap newly dropped or pasted images/videos. Pasting only image embeds such as `![[a.png]]` or `![alt](a.png)` on their own lines also works. Inline images and pastes mixed with prose stay unchanged. Turn off **Append consecutive single images** to give each single image its own block. Images dropped together still share rows.
-- **Single-image defaults**: Choose the alignment and an optional maximum width (50–4000 px) for new single-image layouts created manually or by auto-convert. Images with an embed width keep it. Right-click a resized or width-limited image and choose **Reset embed size** to restore its embed or natural width while keeping its alignment.
+- **Single-image defaults**: Choose the alignment and an optional maximum width (50–4000 px) for new single-image layouts created manually or by auto-convert. Images with an embed width keep it. The frame starts at the displayed image width and stays in place when you shrink the image. Right-click a resized or width-limited image and choose **Reset embed size** to restore its embed or natural width while keeping its alignment.
 
 ### Controls
 
