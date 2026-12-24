@@ -3153,26 +3153,52 @@ body.vml-is-dragging * {
   }
 }
 
+/* Center the insertion line in the gap between the frame and adjacent text. */
+.vml-layout:is(.vml-exit-before, .vml-exit-after) {
+  --vml-exit-gap: calc(12px + var(--vml-frame-stroke));
+}
+
+.vml-layout:is(.vml-exit-before, .vml-exit-after)::before,
 .vml-layout:is(.vml-exit-before, .vml-exit-after)::after {
-  content: attr(data-vml-drop-label);
+  content: "";
   position: absolute;
   inset-inline: 0;
   z-index: 5;
   pointer-events: none;
-  text-align: center;
+  background: var(--interactive-accent);
+}
+
+.vml-layout:is(.vml-exit-before, .vml-exit-after)::before {
+  height: 2px;
+}
+
+.vml-layout:is(.vml-exit-before, .vml-exit-after)::after {
+  content: attr(data-vml-drop-label);
+  width: max-content;
+  margin-inline: auto;
+  padding: 0 8px;
+  border-radius: var(--radius-s);
   font-size: var(--font-ui-small);
-  background: var(--background-primary);
-  color: var(--text-accent);
+  line-height: 16px;
+  color: var(--text-on-accent);
+}
+
+.vml-layout.vml-exit-before::before {
+  bottom: calc(100% + var(--vml-exit-gap) - 1px);
 }
 
 .vml-layout.vml-exit-before::after {
-  bottom: 100%;
-  border-top: 3px solid var(--interactive-accent);
+  /* Leave room for the centered move grip. */
+  margin-inline-end: calc(50% + 32px);
+  bottom: calc(100% + var(--vml-exit-gap) - 8px);
+}
+
+.vml-layout.vml-exit-after::before {
+  top: calc(100% + var(--vml-exit-gap) - 1px);
 }
 
 .vml-layout.vml-exit-after::after {
-  top: 100%;
-  border-bottom: 3px solid var(--interactive-accent);
+  top: calc(100% + var(--vml-exit-gap) - 8px);
 }
 
 @media print {
