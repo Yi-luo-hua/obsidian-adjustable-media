@@ -3127,6 +3127,19 @@ body.vml-is-dragging * {
   }
 }
 
+/* On mobile the focused image owns the controls. Hidden handles have no hit box,
+   including the extra area checked by the corner input guard. */
+.is-mobile .vml-layout--interactive:has(.vml-image-actions):not(:has(.vml-item:focus-within)) :is(.vml-frame__move, .vml-frame__handle),
+.is-mobile .vml-row:has(.vml-image-actions):not(:has(.vml-item:focus-within)) > .vml-row__height-handle,
+.is-mobile .vml-item:has(> .vml-image-actions):not(:focus-within) > :is(.vml-item__grip, .vml-item__width-handle),
+.is-mobile .vml-row:has(.vml-image-actions) > .vml-item:not(:focus-within):not(:has(+ .vml-item:focus-within)) > .vml-item__col-handle {
+  display: none;
+}
+
+.is-mobile .vml-item:not(:focus-within) > .vml-image-actions {
+  visibility: hidden;
+}
+
 /* Keep the layout action opposite the per-image buttons, even before hover. */
 .vml-layout:has(.vml-image-actions) .vml-edit-source {
   left: 6px;

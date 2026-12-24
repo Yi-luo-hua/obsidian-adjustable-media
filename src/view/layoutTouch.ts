@@ -4,6 +4,17 @@ import { eventElement, onEveryDocument } from "./windows.ts";
 /** Obsidian's mobile swipe handler respects data-ignore-swipe on a starting target's ancestors. */
 export function registerLayoutTouch(plugin: Plugin): void {
   onEveryDocument(plugin, doc => {
+    // Blank widget space suppresses the browser's normal focus change.
+    plugin.registerDomEvent(doc, "pointerdown", event => {
+      if (!doc.body.hasClass("is-mobile")) return;
+      const active = doc.activeElement?.closest<HTMLElement>(".vml-item:focus, .vml-image-actions button:focus");
+      if (!active) return;
+      const selected = active.closest(".vml-item");
+      if (!selected?.querySelector(".vml-image-actions")) return;
+      const target = eventElement(event);
+      if (target && (selected.contains(target) || target.closest(".vml-handle"))) return;
+      active.blur();
+    }, { capture: true, passive: true });
     let restore = (): void => {};
     plugin.registerDomEvent(doc, "touchstart", event => {
       if (!doc.body.hasClass("is-mobile") || event.touches.length !== 1) return;

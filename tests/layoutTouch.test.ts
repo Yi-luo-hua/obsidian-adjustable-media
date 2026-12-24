@@ -15,8 +15,12 @@ async function harness() {
     getAttribute: (key: string) => attributes.get(key) ?? null,
     setAttribute: (key: string, value: string) => attributes.set(key, value),
     removeAttribute: (key: string) => attributes.delete(key) };
-  const target = { closest: () => inPane ? pane : null };
-  const doc = { body: { hasClass: () => mobile } };
+  let press = "blank";
+  let blurred = false;
+  const target = { closest: (selector: string) => selector === ".vml-handle" ? press === "handle" : inPane ? pane : null };
+  const item = { querySelector: () => ({}), contains: () => press === "image" };
+  const active = { closest: () => item, blur: () => { blurred = true; } };
+  const doc = { body: { hasClass: () => mobile }, activeElement: { closest: () => active } };
   const adapter = await mockedModule<{ registerLayoutTouch(plugin: unknown): void }>(new URL("../src/view/layoutTouch.ts", import.meta.url), {
     "./windows.ts": { onEveryDocument: (_plugin: unknown, callback: (doc: unknown) => void) => callback(doc), eventElement: () => target },
   });
@@ -26,6 +30,12 @@ async function harness() {
     events.set(name, callback);
   }, register: (cleanup: () => void) => cleanups.push(cleanup) });
   return { attributes,
+    press(where: string) {
+      press = where;
+      blurred = false;
+      events.get("pointerdown")!({});
+      return blurred;
+    },
     start(x: number, y: number, count = 1) { events.get("touchstart")!({ touches: Array.from({ length: count }, () => ({ clientX: x, clientY: y })) }); },
     end(name = "touchend", count = 0) { events.get(name)!({ touches: Array.from({ length: count }) }); },
     mobile(value: boolean) { mobile = value; },
@@ -79,4 +89,14 @@ test("ending the gesture or unloading restores an existing host attribute exactl
   host.end(); assert.equal(host.attributes.get("data-ignore-swipe"), "original");
   host.start(5, 200); host.unload();
   assert.equal(host.attributes.get("data-ignore-swipe"), "original");
+});
+
+
+test("only an outside mobile press clears image focus, leaving handles available for dragging", async () => {
+  const host = await harness();
+  assert.equal(host.press("image"), false);
+  assert.equal(host.press("handle"), false);
+  assert.equal(host.press("blank"), true);
+  host.mobile(false);
+  assert.equal(host.press("blank"), false);
 });
