@@ -350,6 +350,29 @@ function removeFromLayout(context: LayoutContext, position: ItemPosition, action
 
 function imageActions(itemEl: HTMLElement, context: LayoutContext, position: ItemPosition): void {
   const actions = itemEl.createDiv({ cls: "vml-image-actions" });
+  // Synthesized hover on touch can retarget the first tap to a newly visible button.
+  // Only show the toolbar after a tap, outside the image and away from the drag grip.
+  itemEl.addEventListener("pointerenter", event => {
+    if (event.pointerType === "mouse") itemEl.removeClass("vml-touch-actions");
+  });
+  itemEl.addEventListener("pointerdown", event => {
+    if (eventElement(event)?.closest(".vml-image-actions")) return;
+    itemEl.toggleClass("vml-touch-actions", event.pointerType === "touch");
+  });
+  itemEl.addEventListener("click", event => {
+    if (!itemEl.hasClass("vml-touch-actions")) return;
+    // Obsidian's mobile single-tap viewer would cover the toolbar.
+    event.preventDefault();
+    event.stopPropagation();
+    const box = itemEl.getBoundingClientRect();
+    const pane = itemEl.closest(".cm-scroller")?.getBoundingClientRect();
+    const width = actions.offsetWidth;
+    const centered = box.left + (box.width - width) / 2;
+    const left = pane ? Math.max(pane.left, Math.min(centered, pane.right - width)) : centered;
+    actions.setCssProps({ "--vml-actions-left": `${left - box.left}px` });
+    actions.toggleClass("vml-image-actions--below", box.top - (pane?.top ?? 0) < actions.offsetHeight + 24);
+    itemEl.focus({ preventScroll: true });
+  });
   for (const [label, icon, action] of [
     ["moveOut", "log-out", "after"],
     ["deleteImageEmbed", "trash-2", "delete"],
@@ -473,7 +496,8 @@ function setUpItem(root: HTMLElement, itemEl: HTMLElement, position: ItemPositio
     }
     if (touchGrip && event.pointerType === "touch" && !target?.closest(".vml-item__grip")) return;
     event.preventDefault();
-    itemEl.focus({ preventScroll: true });
+    // Touch image selection happens on click, so a cancelled drag never opens the toolbar.
+    if (item.embed.kind !== "image" || event.pointerType !== "touch") itemEl.focus({ preventScroll: true });
     startDrag(root, itemEl, dragFrom, position, context, event);
   });
 }

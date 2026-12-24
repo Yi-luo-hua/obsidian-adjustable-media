@@ -3159,7 +3159,7 @@ body.vml-is-dragging * {
   transition: opacity 100ms ease;
 }
 
-.vml-layout--interactive:not(.vml-layout--dragging, .vml-layout--resizing) .vml-item:is(:hover, :focus-within) > .vml-image-actions {
+.vml-layout--interactive:not(.vml-layout--dragging, .vml-layout--resizing) .vml-item:is(:hover:not(.vml-touch-actions), :focus-within) > .vml-image-actions {
   opacity: 1;
   pointer-events: auto;
 }
@@ -3179,11 +3179,26 @@ body.vml-is-dragging * {
   outline-offset: -2px;
 }
 
-@media (pointer: coarse) {
-  .vml-image-actions .clickable-icon {
-    width: 38px;
-    height: 38px;
-  }
+.vml-touch-actions > .vml-image-actions {
+  top: auto;
+  bottom: calc(100% + 22px);
+  left: var(--vml-actions-left, 0px);
+  right: auto;
+  max-width: none;
+  width: max-content;
+  flex-wrap: nowrap;
+  z-index: 8;
+}
+
+.vml-touch-actions > .vml-image-actions--below {
+  top: calc(100% + 22px);
+  bottom: auto;
+}
+
+.vml-touch-actions .vml-image-actions .clickable-icon {
+  width: 44px;
+  height: 44px;
+  touch-action: manipulation;
 }
 
 /* Center the insertion line in the gap between the frame and adjacent text. */

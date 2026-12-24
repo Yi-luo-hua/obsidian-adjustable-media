@@ -1009,6 +1009,32 @@ test("the item menu resets only stored single-item sizing", async () => {
   }
 });
 
+test("a touch tap selects a narrow image without activating a button or opening the native viewer", async () => {
+  const { mount, commits } = await createInteractionsHarness();
+  const { root, container } = mount(["<!-- vml -->", "![[a.png]] ![[b.png]]", "<!-- /vml -->"]);
+  container.addClass("cm-scroller");
+  container.setRect(320, 600);
+  const item = root.querySelector(".vml-item")!;
+  const actions = item.querySelector(".vml-image-actions")!;
+  Object.assign(actions, { offsetWidth: 94, offsetHeight: 48 });
+  let stopped = false;
+  const tap = pointerEvent(20, 32, { target: item, pointerType: "touch", stopPropagation() { stopped = true; } });
+  item.setRect(60, 40, 4, 12);
+  item.dispatch("pointerdown", tap);
+  item.dispatch("click", tap);
+  assert.ok(stopped);
+  assert.ok(item.hasClass("vml-touch-actions"));
+  assert.ok(actions.hasClass("vml-image-actions--below"));
+  assert.equal(actions.props["--vml-actions-left"], "-4px");
+  item.setRect(60, 40, 260, 120);
+  item.dispatch("click", tap);
+  assert.equal(actions.hasClass("vml-image-actions--below"), false);
+  assert.equal(actions.props["--vml-actions-left"], "-34px");
+  item.dispatch("pointerenter", pointerEvent(280, 137, { pointerType: "mouse" }));
+  assert.equal(item.hasClass("vml-touch-actions"), false);
+  assert.equal(commits.length, 0);
+});
+
 test("image actions remove only the selected occurrence in one edit", async () => {
   const { mount, menuActions, commits } = await createInteractionsHarness();
   const scene = mount(["<!-- vml -->", "![[a.png|180]] ![[a.png|200]]", "<!-- /vml -->"]);

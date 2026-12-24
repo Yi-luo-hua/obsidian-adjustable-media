@@ -54,6 +54,7 @@ In Obsidian, run **Feature examples** from the command palette for an interactiv
 | Reorder / move items | Drag items within a row, between rows to split, or into another layout (use corner/top handles on videos, Mermaid, Excalidraw, and web embeds) |
 | Swap, merge & detach text | Drag media onto a text column or choose **Swap media and text**; drag a text box onto a media block (or media onto a text box) to merge; drag a text column grip or choose **Detach text to block** |
 | Copy image or embed | Right-click an item for **Copy image** / **Copy embed**, press <kbd>Ctrl/Cmd+C</kbd> on a focused item, or use the copy button / <kbd>Ctrl/Cmd+C</kbd> in the image viewer |
+| Touch controls | Tap an image or its grip for move-out and removal actions. Double-tap the image to enlarge it. Swipe to scroll or drag the grip to reorder. |
 | Move an image out | Hover over or tap an image in Live Preview and choose **Move out of layout** to put it below the layout. Or drag just above or below the layout and release when the insertion line appears. Press Esc to cancel. |
 | Remove an image embed | Click the trash icon, select the image and press Delete, or choose **Remove image embed (keep file)** from its context menu. The attachment stays in the vault. Undo either operation in one step. |
 | Text wrap / text columns / captions | Right-click an item or the frame for wrap, left/right text columns, vertical alignment, item/layout captions, or **Move out of layout** |
