@@ -120,6 +120,8 @@ const FRAME_LABELS: Record<FrameEdge, MessageKey> = {
   corner: "resizeBlock",
 };
 const DROP_CLASSES = [
+  "vml-exit-before",
+  "vml-exit-after",
   "vml-drop-before",
   "vml-drop-after",
   "vml-drop-row-before",
@@ -301,7 +303,7 @@ function setUpViewer(root: HTMLElement, context: LayoutContext): void {
       continue;
     }
     itemEl.addEventListener("dblclick", (event) => {
-      if (eventElement(event)?.closest(".vml-handle")) {
+      if (eventElement(event)?.closest(".vml-handle, .vml-image-actions")) {
         return;
       }
       event.preventDefault();
@@ -335,6 +337,35 @@ function openViewer(context: LayoutContext, position: ItemPosition): void {
   }
 }
 
+type ExitSide = "before" | "after";
+
+function removeFromLayout(context: LayoutContext, position: ItemPosition, action: ExitSide | "delete"): void {
+  const taken = removeItem(context.model, position);
+  if (!taken) return;
+  const edit = action === "delete"
+    ? planModelEdit(context.block, taken.model)
+    : planMoveOut(context.block, taken.model, taken.item.embed, linesAround(context), action);
+  void commitEdits(context.app, context.sourcePath, [edit], context);
+}
+
+function imageActions(itemEl: HTMLElement, context: LayoutContext, position: ItemPosition): void {
+  const actions = itemEl.createDiv({ cls: "vml-image-actions" });
+  for (const [label, icon, action] of [
+    ["moveOut", "log-out", "after"],
+    ["deleteImageEmbed", "trash-2", "delete"],
+  ] as const) {
+    const button = actions.createEl("button", {
+      cls: "clickable-icon",
+      attr: { type: "button", "aria-label": t(label), title: t(label) },
+    });
+    setIcon(button, icon);
+    button.addEventListener("click", event => {
+      event.stopPropagation();
+      removeFromLayout(context, position, action);
+    });
+  }
+}
+
 function setUpItem(root: HTMLElement, itemEl: HTMLElement, position: ItemPosition, context: LayoutContext): void {
   const item = context.model.rows[position.row]?.items[position.index];
   if (!item) {
@@ -343,6 +374,7 @@ function setUpItem(root: HTMLElement, itemEl: HTMLElement, position: ItemPositio
 
   if (item.embed.kind === "web") setUpWebHeightHandle(itemEl, position, context);
 
+  if (item.embed.kind === "image") imageActions(itemEl, context, position);
   itemEl.tabIndex = 0;
   itemEl.setAttribute("aria-label", item.embed.kind === "mermaid" ? t("mermaidDiagram") : item.embed.alt || item.embed.target);
   itemEl.addEventListener("contextmenu", (event) => {
@@ -357,7 +389,10 @@ function setUpItem(root: HTMLElement, itemEl: HTMLElement, position: ItemPositio
       showItemMenu({ x: rect.left + 16, y: rect.top + 16 }, context, position, itemEl);
       return;
     }
-    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "c") {
+    const deleting = item.embed.kind === "image" && event.key === "Delete" && event.target === itemEl
+      && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !event.isComposing;
+    const copying = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "c";
+    if (deleting || copying) {
       if (event.repeat) {
         return;
       }
@@ -383,6 +418,10 @@ function setUpItem(root: HTMLElement, itemEl: HTMLElement, position: ItemPositio
       }
       event.preventDefault();
       event.stopPropagation();
+      if (deleting) {
+        removeFromLayout(context, position, "delete");
+        return;
+      }
       void copyEmbedText(currentItem, itemEl.ownerDocument?.defaultView ?? undefined);
     }
   });
@@ -425,7 +464,7 @@ function setUpItem(root: HTMLElement, itemEl: HTMLElement, position: ItemPositio
   dragFrom.addEventListener("pointerdown", (event) => {
     const target = eventElement(event);
     const onOtherHandle = target !== null
-      && target.closest(".vml-handle") !== null
+      && target.closest(".vml-handle, .vml-image-actions") !== null
       && target.closest(".vml-item__grip") === null;
     if (event.button !== 0 || onOtherHandle) {
       return;
@@ -456,6 +495,19 @@ function startDrag(
   const ghost = createDragGhost(doc, itemEl.querySelector(".vml-item__media"));
   let dragging = false;
   let drop: DropState | null = null;
+  let exit: ExitSide | null = null;
+  const exitAt = ({ clientX: x, clientY: y }: PointerEvent): ExitSide | null => {
+    if (row?.items[source.index]?.embed.kind !== "image") return null;
+    const rect = root.getBoundingClientRect();
+    if (x < rect.left || x > rect.right) return null;
+    const side = y < rect.top ? "before" : "after";
+    const distance = side === "before" ? rect.top - y : y - rect.bottom;
+    if (distance < 4 || distance > 64) return null;
+    const hit = doc.elementFromPoint(x, y);
+    const editor = root.closest(".cm-content");
+    if (!editor || !hit || !editor.contains(hit) || hit.closest(".vml-layout")) return null;
+    return side;
+  };
   let offset: number | null = null;
 
   const showPosition = (value: number | null): void => {
@@ -484,6 +536,7 @@ function startDrag(
       }
       clearDropIndicators(doc);
 
+      exit = null;
       const overOwnText = hasTextColumns(context.model)
         && root.querySelector(".vml-text-editor") === null
         && swapTextTarget(event.clientX, event.clientY, textColumnBoxes(root)) !== null;
@@ -504,9 +557,15 @@ function startDrag(
       drop = findDrop(doc, context.sourcePath, root.closest(".workspace-leaf"), event.clientX, event.clientY, root);
       if (drop) {
         showDropIndicator(drop);
+      } else {
+        exit = exitAt(event);
+        if (exit) {
+          root.addClass(exit === "before" ? "vml-exit-before" : "vml-exit-after");
+          root.setAttribute("data-vml-drop-label", t(exit === "before" ? "moveOutAbove" : "moveOutBelow"));
+        }
       }
     },
-    onEnd() {
+    onEnd(event) {
       stop();
       if (!dragging) {
         return;
@@ -525,6 +584,8 @@ function startDrag(
           });
       } else if (drop) {
         void dropItem(context, source, drop);
+      } else if (exit && exitAt(event) === exit) {
+        removeFromLayout(context, source, exit);
       }
     },
     onCancel() {
@@ -1206,13 +1267,12 @@ function showItemMenu(
     void copyEmbedText(item, win);
   }));
 
-  // Nothing is deleted: the embed goes on its own line right after the block.
-  menu.addItem((entry) => entry.setTitle(t("moveOut")).setIcon("log-out").setSection("vml-move").onClick(() => {
-    const taken = removeItem(context.model, position);
-    if (taken) {
-      void commitEdits(context.app, context.sourcePath, [planMoveOut(context.block, taken.model, taken.item.embed, linesAround(context))], context);
-    }
-  }));
+  menu.addItem(entry => entry.setTitle(t("moveOut")).setIcon("log-out").setSection("vml-move")
+    .onClick(() => removeFromLayout(context, position, "after")));
+  if (item.embed.kind === "image") {
+    menu.addItem(entry => entry.setTitle(t("deleteImageEmbed")).setIcon("trash-2").setSection("vml-move")
+      .onClick(() => removeFromLayout(context, position, "delete")));
+  }
 
   // Obsidian's own actions for the media file, as on any link: reveal it in the file list or the
   // system's file manager, open it, copy its path, and whatever other plugins add.

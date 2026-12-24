@@ -981,3 +981,40 @@ test("the item menu resets only stored single-item sizing", async () => {
     }
   }
 });
+
+test("image actions remove only the selected occurrence in one edit", async () => {
+  const { mount, menuActions, commits } = await createInteractionsHarness();
+  const scene = mount(["<!-- vml -->", "![[a.png|180]] ![[a.png|200]]", "<!-- /vml -->"]);
+  const item = scene.root.querySelector(".vml-item")!;
+  const buttons = item.querySelector(".vml-image-actions")!.children;
+  const press = (extra = {}) => item.dispatch("keydown", pointerEvent(0, 0, { target: item, key: "Delete", ...extra }));
+  press({ repeat: true });
+  press({ isComposing: true });
+  press({ target: buttons[0] });
+  press({ shiftKey: true });
+  scene.root.addClass("vml-layout--dragging");
+  press();
+  scene.root.removeClass("vml-layout--dragging");
+  assert.equal(commits.length, 0);
+
+  press();
+  buttons[1].dispatch("click", pointerEvent(0, 0));
+  item.dispatch("contextmenu", pointerEvent(0, 0));
+  menuActions.get("deleteImageEmbed")!();
+  assert.equal(commits.length, 3);
+  const remaining = ["<!-- vml -->", "![[a.png|200]]", "<!-- /vml -->"];
+  for (const batch of commits) {
+    assert.equal(batch.length, 1);
+    assert.deepEqual(batch[0].replacement, remaining);
+  }
+  buttons[0].dispatch("click", pointerEvent(0, 0));
+  assert.deepEqual(commits.at(-1)![0].replacement, [...remaining, "", "![[a.png|180]]"]);
+});
+
+test("Delete on the last image preserves both text columns", async () => {
+  const { mount, commits } = await createInteractionsHarness();
+  const scene = mount(["<!-- vml -->", "Left", "![[a.png]]", "Right", "<!-- /vml -->"]);
+  const item = scene.root.querySelector(".vml-item")!;
+  item.dispatch("keydown", pointerEvent(0, 0, { target: item, key: "Delete" }));
+  assert.deepEqual(commits[0][0].replacement, ["Left", "", "Right"]);
+});

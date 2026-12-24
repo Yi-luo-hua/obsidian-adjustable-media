@@ -3105,3 +3105,78 @@ body.vml-is-dragging * {
     margin-inline-start: 0;
   }
 }
+
+/* Image controls belong to the focused or hovered item, independent of row handles. */
+.vml-image-actions {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: calc(100% - 8px);
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-m);
+  background: var(--background-primary);
+  box-shadow: var(--shadow-s);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 100ms ease;
+}
+
+.vml-layout--interactive:not(.vml-layout--dragging, .vml-layout--resizing) .vml-item:is(:hover, :focus-within) > .vml-image-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.vml-image-actions .clickable-icon {
+  width: 28px;
+  height: 28px;
+  cursor: pointer;
+}
+
+.vml-image-actions button:last-child:is(:hover, :focus-visible) {
+  color: var(--text-error);
+}
+
+.vml-layout--interactive .vml-item--image:focus {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -2px;
+}
+
+@media (pointer: coarse) {
+  .vml-image-actions .clickable-icon {
+    width: 38px;
+    height: 38px;
+  }
+}
+
+.vml-layout:is(.vml-exit-before, .vml-exit-after)::after {
+  content: attr(data-vml-drop-label);
+  position: absolute;
+  inset-inline: 0;
+  z-index: 5;
+  pointer-events: none;
+  text-align: center;
+  font-size: var(--font-ui-small);
+  background: var(--background-primary);
+  color: var(--text-accent);
+}
+
+.vml-layout.vml-exit-before::after {
+  bottom: 100%;
+  border-top: 3px solid var(--interactive-accent);
+}
+
+.vml-layout.vml-exit-after::after {
+  top: 100%;
+  border-bottom: 3px solid var(--interactive-accent);
+}
+
+@media print {
+  .vml-image-actions {
+    display: none;
+  }
+}
