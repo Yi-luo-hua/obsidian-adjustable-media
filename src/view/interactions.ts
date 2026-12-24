@@ -958,10 +958,18 @@ function resizeBlock(root: HTMLElement, box: HTMLElement, handle: HTMLElement, e
   handle.addClass("is-active");
   root.addClass("vml-layout--resizing");
 
+  const touchCorner = edge === "corner" && start.pointerType === "touch" && rowsHeight > 0;
+  let axis: "x" | "y" | null = null;
   trackPointer(handle, start, {
     onMove(move) {
-      const dx = (move.clientX - start.clientX) * direction;
+      const travelX = move.clientX - start.clientX;
       const dy = move.clientY - start.clientY;
+      // Lock once past touch jitter so diagonal drags cannot flip between two scales.
+      if (touchCorner && !axis) {
+        if (Math.hypot(travelX, dy) < 4) return;
+        axis = Math.abs(dy) > Math.abs(travelX) ? "y" : "x";
+      }
+      const dx = axis === "y" ? rect.width * dy / rowsHeight : travelX * direction;
       // No effective resize must preserve the original sizing mode, including pixel caps.
       if ((edge === "bottom" ? dy : dx) === 0) {
         next = context.model;
@@ -982,7 +990,8 @@ function resizeBlock(root: HTMLElement, box: HTMLElement, handle: HTMLElement, e
       }
       applySizing(root, next);
     },
-    onEnd() {
+    onEnd(end) {
+      if (touchCorner) this.onMove(end);
       done();
       if (next === context.model) {
         return;

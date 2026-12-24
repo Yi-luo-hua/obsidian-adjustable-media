@@ -633,6 +633,34 @@ test("an automatic row previews from its painted height and saves only within th
   assert.equal(latestOpener(), '<!-- vml {"v":2,"rows":[{"height":884}]} -->');
 });
 
+test("touch corner follows the initial drag axis and uses the release position", async () => {
+  for (const [x, y, endX, endY, expected] of [
+    [400, 190, 400, 150, 0.75],
+    [399, 190, 320, 150, 0.75],
+    [390, 198, 320, 100, 0.8],
+    [390, 195, 300, 150, 0.75],
+    [400, 190, 400, 200, null],
+  ] as const) {
+    const { mount, commits, latestOpener } = await createInteractionsHarness();
+    const lines = ["<!-- vml -->", "![[a.png]]", "<!-- /vml -->"];
+    const { container, root, doc } = mount(lines);
+    container.setRect(400, 500);
+    root.setRect(400, 200);
+    root.clientWidth = 400;
+    const row = root.querySelector(".vml-row")!;
+    row.setRect(400, 200);
+    row.querySelector(".vml-item")!.setRect(400, 200);
+    const touch = (x: number, y: number) => pointerEvent(x, y, { pointerType: "touch" });
+    root.querySelector(".vml-frame__handle--corner")!.dispatch("pointerdown", touch(400, 200));
+    doc.dispatch("pointermove", touch(x, y));
+    assert.equal(root.props["--vml-block-width"], x >= 399 ? "95%" : "97.5%");
+    doc.dispatch("pointerup", touch(endX, endY));
+    await flushMicrotasks();
+    assert.equal(commits.length, expected === null ? 0 : 1);
+    if (expected !== null) assert.equal(model.modelFromBlock(format.findV2Blocks([latestOpener()!, ...lines.slice(1)])[0]).width, expected);
+  }
+});
+
 test("B1: frame bottom and corner resize scales proportioned rows from rendered height and non-proportioned web-mixed rows from pre-Phase-1 base", async () => {
   const { mount, commits, latestOpener } = await createInteractionsHarness();
   const lines = [
