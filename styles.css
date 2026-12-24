@@ -3131,7 +3131,7 @@ body.vml-is-dragging * {
    including the extra area checked by the corner input guard. */
 .is-mobile .vml-layout--interactive:has(.vml-image-actions):not(:has(.vml-item:focus-within)) :is(.vml-frame__move, .vml-frame__handle),
 .is-mobile .vml-row:has(.vml-image-actions):not(:has(.vml-item:focus-within)) > .vml-row__height-handle,
-.is-mobile .vml-item:has(> .vml-image-actions):not(:focus-within) > :is(.vml-item__grip, .vml-item__width-handle),
+.is-mobile .vml-item:has(> .vml-image-actions):not(:focus-within) > .vml-item__width-handle,
 .is-mobile .vml-row:has(.vml-image-actions) > .vml-item:not(:focus-within):not(:has(+ .vml-item:focus-within)) > .vml-item__col-handle {
   display: none;
 }
@@ -3208,9 +3208,19 @@ body.vml-is-dragging * {
   bottom: auto;
 }
 
+.vml-image-actions > .vml-item__grip {
+  position: static;
+  flex: none;
+  color: var(--text-muted);
+}
+
+.vml-touch-actions .vml-image-actions > .vml-item__grip,
 .vml-touch-actions .vml-image-actions .clickable-icon {
   width: 44px;
   height: 44px;
+}
+
+.vml-touch-actions .vml-image-actions .clickable-icon {
   touch-action: manipulation;
 }
 

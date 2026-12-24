@@ -26,7 +26,8 @@ export function registerLayoutTouch(plugin: Plugin): void {
       const viewport = pane.getBoundingClientRect();
       if (touch.clientX < viewport.left || touch.clientX > viewport.right
         || touch.clientY < viewport.top || touch.clientY > viewport.bottom) return;
-      const occupied = Array.from(pane.querySelectorAll<HTMLElement>(".vml-layout, .vml-frame__move, .vml-frame__handle, .vml-plain-media--draggable"))
+      // The image grip floats outside the layout, where a horizontal drag could open the sidebar.
+      const occupied = target.closest(".vml-image-actions") !== null || Array.from(pane.querySelectorAll<HTMLElement>(".vml-layout, .vml-frame__move, .vml-frame__handle, .vml-plain-media--draggable"))
         .some(el => {
           const box = el.getBoundingClientRect();
           return box.width > 0 && box.height > 0 && box.right > viewport.left && box.left < viewport.right

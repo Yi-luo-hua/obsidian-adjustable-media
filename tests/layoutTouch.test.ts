@@ -17,7 +17,11 @@ async function harness() {
     removeAttribute: (key: string) => attributes.delete(key) };
   let press = "blank";
   let blurred = false;
-  const target = { closest: (selector: string) => selector === ".vml-handle" ? press === "handle" : inPane ? pane : null };
+  const target = { closest(selector: string) {
+    if (selector === ".vml-handle") return press === "handle" ? {} : null;
+    if (selector === ".vml-image-actions") return press === "toolbar" ? {} : null;
+    return inPane ? pane : null;
+  } };
   const item = { querySelector: () => ({}), contains: () => press === "image" };
   const active = { closest: () => item, blur: () => { blurred = true; } };
   const doc = { body: { hasClass: () => mobile }, activeElement: { closest: () => active } };
@@ -99,4 +103,16 @@ test("only an outside mobile press clears image focus, leaving handles available
   assert.equal(host.press("blank"), true);
   host.mobile(false);
   assert.equal(host.press("blank"), false);
+});
+
+test("a floating image grip above the layout owns horizontal swipes until release", async () => {
+  const host = await harness();
+  host.press("toolbar");
+  host.start(24, 70);
+  assert.equal(host.attributes.get("data-ignore-swipe"), "true");
+  host.end();
+  assert.equal(host.attributes.size, 0);
+  host.press("blank");
+  host.start(24, 70);
+  assert.equal(host.attributes.size, 0);
 });

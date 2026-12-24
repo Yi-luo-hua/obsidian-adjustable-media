@@ -348,10 +348,17 @@ function removeFromLayout(context: LayoutContext, position: ItemPosition, action
   void commitEdits(context.app, context.sourcePath, [edit], context);
 }
 
+function addDragGrip(host: HTMLElement): HTMLElement {
+  const grip = host.createDiv({ cls: "vml-handle vml-item__grip", attr: { "aria-label": t("dragHandle"), role: "button" } });
+  setIcon(grip, "grip-vertical");
+  return grip;
+}
+
 function imageActions(itemEl: HTMLElement, context: LayoutContext, position: ItemPosition): void {
   const actions = itemEl.createDiv({ cls: "vml-image-actions" });
+  addDragGrip(actions);
   // Synthesized hover on touch can retarget the first tap to a newly visible button.
-  // Only show the toolbar after a tap, outside the image and away from the drag grip.
+  // Only show the toolbar after a tap, outside the image.
   itemEl.addEventListener("pointerenter", event => {
     if (event.pointerType === "mouse") itemEl.removeClass("vml-touch-actions");
   });
@@ -453,9 +460,8 @@ function setUpItem(root: HTMLElement, itemEl: HTMLElement, position: ItemPositio
   // Touch starts on the grip only, so a swipe never dims or repositions the image.
   const touchGrip = item.embed.kind === "mermaid" || item.embed.kind === "image";
   let dragFrom = itemEl;
-  if (touchGrip || item.embed.kind === "video" || item.embed.kind === "excalidraw" || item.embed.kind === "web") {
-    const grip = itemEl.createDiv({ cls: "vml-handle vml-item__grip", attr: { "aria-label": t("dragHandle"), role: "button" } });
-    setIcon(grip, "grip-vertical");
+  if (item.embed.kind === "mermaid" || item.embed.kind === "video" || item.embed.kind === "excalidraw" || item.embed.kind === "web") {
+    const grip = addDragGrip(itemEl);
     if (item.embed.kind === "video" || item.embed.kind === "excalidraw" || item.embed.kind === "web") dragFrom = grip;
     if (item.embed.kind === "web") {
       const toggleMenu = menuToggle(grip);
@@ -518,6 +524,9 @@ function startDrag(
   const row = context.model.rows[source.row];
   const rowEl = itemEl.closest<HTMLElement>(".vml-row");
   const sideways = row?.items.length === 1 && rowEl ? measureSideways(rowEl, itemEl) : null;
+  // The floating grip can start inside a move-out zone. Ignore a shaky tap within it.
+  const gripBox = start.pointerType === "touch" && row?.items[source.index]?.embed.kind === "image"
+    ? eventElement(start)?.closest(".vml-item__grip")?.getBoundingClientRect() : null;
   const ghost = createDragGhost(doc, itemEl.querySelector(".vml-item__media"));
   let dragging = false;
   let drop: DropState | null = null;
@@ -554,6 +563,8 @@ function startDrag(
   trackPointer(handle, start, {
     onMove(event) {
       if (!dragging) {
+        if (gripBox && event.clientX >= gripBox.left && event.clientX <= gripBox.right
+          && event.clientY >= gripBox.top && event.clientY <= gripBox.bottom) return;
         if (Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) < DRAG_THRESHOLD) {
           return;
         }
