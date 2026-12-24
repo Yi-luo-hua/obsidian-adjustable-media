@@ -3106,6 +3106,18 @@ body.vml-is-dragging * {
   }
 }
 
+/* Keep the layout action opposite the per-image buttons, even before hover. */
+.vml-layout:has(.vml-image-actions) .vml-edit-source {
+  left: 6px;
+  right: auto;
+}
+
+/* Keep all grips in the DOM so pointer capture and layout geometry stay intact. */
+.vml-layout--dragging .vml-handle,
+.vml-layout--dragging .vml-edit-source {
+  visibility: hidden;
+}
+
 /* Image controls belong to the focused or hovered item, independent of row handles. */
 .vml-image-actions {
   position: absolute;
@@ -3188,8 +3200,6 @@ body.vml-is-dragging * {
 }
 
 .vml-layout.vml-exit-before::after {
-  /* Leave room for the centered move grip. */
-  margin-inline-end: calc(50% + 32px);
   bottom: calc(100% + var(--vml-exit-gap) - 8px);
 }
 
