@@ -630,6 +630,23 @@
     0 0 18px color-mix(in srgb, var(--vml-frame-color) 40%, transparent);
 }
 
+.vml-live-preview .vml-layout--scaling {
+  transform: scale(var(--vml-touch-scale, 1));
+  transform-origin: var(--vml-scale-origin);
+  will-change: transform;
+  z-index: 10;
+}
+
+/* Keep the active grip at finger size, anchored to the moving corner. */
+.vml-layout--scaling > .vml-frame__handle--corner {
+  transform: scale(calc(1 / var(--vml-touch-scale, 1)));
+  transform-origin: calc(100% + 2px) calc(100% + 2px);
+}
+
+.vml-layout--scaling > .vml-frame__handle--corner.vml-frame__handle--mirrored {
+  transform-origin: -2px calc(100% + 2px);
+}
+
 .vml-live-preview .vml-layout--readonly {
   --vml-outline-color: var(--background-modifier-border);
   --vml-outline-dashes: 3px 2px;

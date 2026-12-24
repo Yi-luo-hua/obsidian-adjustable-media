@@ -951,14 +951,26 @@ function resizeBlock(root: HTMLElement, box: HTMLElement, handle: HTMLElement, e
   });
 
   let next = context.model;
+  const touchCorner = edge === "corner" && start.pointerType === "touch" && rowsHeight > 0;
+  // Keep CodeMirror's widget height stable while dragging. Text columns need live reflow.
+  const preview = touchCorner && !outerColumns;
+  let releasing = false;
+  if (preview) {
+    const anchor = direction > 0 ? 1 - 1 / direction : -1 / direction;
+    root.setCssProps({ "--vml-scale-origin": `${anchor * 100}% ${rect.height - rowsHeight}px` });
+    root.addClass("vml-layout--scaling");
+  }
   const done = (): void => {
+    if (preview) {
+      root.removeClass("vml-layout--scaling");
+      root.setCssProps({ "--vml-scale-origin": "", "--vml-touch-scale": "" });
+    }
     handle.removeClass("is-active");
     root.removeClass("vml-layout--resizing");
   };
   handle.addClass("is-active");
   root.addClass("vml-layout--resizing");
 
-  const touchCorner = edge === "corner" && start.pointerType === "touch" && rowsHeight > 0;
   let axis: "x" | "y" | null = null;
   trackPointer(handle, start, {
     onMove(move) {
@@ -971,7 +983,7 @@ function resizeBlock(root: HTMLElement, box: HTMLElement, handle: HTMLElement, e
       }
       const dx = axis === "y" ? rect.width * dy / rowsHeight : travelX * direction;
       // No effective resize must preserve the original sizing mode, including pixel caps.
-      if ((edge === "bottom" ? dy : dx) === 0) {
+      if ((edge === "bottom" ? dy : dx) === 0 && !preview) {
         next = context.model;
       } else if (edge === "right") {
         const width = Math.max(minimum, (rect.width + dx) / available);
@@ -985,12 +997,17 @@ function resizeBlock(root: HTMLElement, box: HTMLElement, handle: HTMLElement, e
         // The layout's width stays within its limits, so the rows scale by the same factor as it.
         const widest = (outerColumns ? 1 : maxBlockWidth(context.model)) / startWidth;
         const scale = clamp((rect.width + dx) / rect.width, Math.max(MIN_SCALE, minimum / startWidth), Math.min(MAX_SCALE, widest));
+        if (preview && !releasing) {
+          root.setCssProps({ "--vml-touch-scale": String(scale) });
+          return;
+        }
         next = scale === 1 ? context.model
           : scaleRows((outerColumns ? setFrameWidth : setBlockWidth)(context.model, startWidth * scale), scale, singleWidths, 1, renderedRowHeights);
       }
       applySizing(root, next);
     },
     onEnd(end) {
+      releasing = true;
       if (touchCorner) this.onMove(end);
       done();
       if (next === context.model) {
@@ -1004,7 +1021,7 @@ function resizeBlock(root: HTMLElement, box: HTMLElement, handle: HTMLElement, e
     },
     onCancel() {
       done();
-      applySizing(root, context.model);
+      if (!preview) applySizing(root, context.model);
     },
   });
 }
