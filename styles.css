@@ -653,10 +653,11 @@
 }
 
 .vml-row {
+  --vml-row-gap: 8px;
   align-items: flex-start;
   display: flex;
-  gap: 8px;
-  margin: 8px 0;
+  gap: var(--vml-row-gap);
+  margin: var(--vml-row-gap) 0;
   position: relative;
 }
 
@@ -1222,7 +1223,7 @@ body.vml-is-dragging * {
   width: 100%;
 }
 
-/* Both sides of the 8px column gap point at the same insertion position. */
+/* Both sides of the column gap point at the same insertion position. */
 .vml-drop-before::before,
 .vml-drop-after::after {
   background: var(--interactive-accent);
@@ -1236,19 +1237,19 @@ body.vml-is-dragging * {
   inset-block: 0;
   pointer-events: none;
   position: absolute;
-  width: 8px;
+  width: var(--vml-row-gap);
   z-index: 3;
 }
 
 .vml-drop-before::before {
-  left: -8px;
+  left: calc(-1 * var(--vml-row-gap));
 }
 
 .vml-drop-after::after {
-  right: -8px;
+  right: calc(-1 * var(--vml-row-gap));
 }
 
-/* Mirror the column spindle across the 8px gap between rows. */
+/* Mirror the column spindle across the gap between rows. */
 .vml-drop-row-before::before,
 .vml-drop-row-after::after {
   background: var(--interactive-accent);
@@ -1259,7 +1260,7 @@ body.vml-is-dragging * {
     38% 97%, 25% 88%, 12% 72%
   );
   content: "";
-  height: 8px;
+  height: var(--vml-row-gap);
   inset-inline: 20%;
   pointer-events: none;
   position: absolute;
@@ -1267,11 +1268,11 @@ body.vml-is-dragging * {
 }
 
 .vml-drop-row-before::before {
-  top: -8px;
+  top: calc(-1 * var(--vml-row-gap));
 }
 
 .vml-drop-row-after::after {
-  bottom: -8px;
+  bottom: calc(-1 * var(--vml-row-gap));
 }
 
 /* Internal drag-to-swap target over the text column of the same media+text block. */
@@ -3158,7 +3159,7 @@ body.vml-is-dragging * {
 /* Image controls belong to the focused or hovered item, independent of row handles. */
 .vml-image-actions {
   position: absolute;
-  top: 6px;
+  top: var(--vml-actions-top, 6px);
   right: 6px;
   z-index: 3;
   display: flex;
@@ -3207,7 +3208,7 @@ body.vml-is-dragging * {
 }
 
 .vml-touch-actions > .vml-image-actions--below {
-  top: calc(100% + 22px);
+  top: var(--vml-actions-below, calc(100% + 22px));
   bottom: auto;
 }
 

@@ -348,6 +348,27 @@ function removeFromLayout(context: LayoutContext, position: ItemPosition, action
   void commitEdits(context.app, context.sourcePath, [edit], context);
 }
 
+// A successful edit returns focus to CodeMirror while Delete can still be held.
+function consumeHeldDelete(doc: Document): void {
+  const release = (): void => {
+    doc.removeEventListener("keydown", repeat, true);
+    doc.removeEventListener("keyup", up, true);
+    doc.defaultView?.removeEventListener("blur", release);
+  };
+  const repeat = (event: KeyboardEvent): void => {
+    if (event.key !== "Delete") return;
+    if (!event.repeat) return release();
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  const up = (event: KeyboardEvent): void => {
+    if (event.key === "Delete") release();
+  };
+  doc.addEventListener("keydown", repeat, true);
+  doc.addEventListener("keyup", up, true);
+  doc.defaultView?.addEventListener("blur", release);
+}
+
 function addDragGrip(host: HTMLElement): HTMLElement {
   const grip = host.createDiv({ cls: "vml-handle vml-item__grip", attr: { "aria-label": t("dragHandle"), role: "button" } });
   setIcon(grip, "grip-vertical");
@@ -359,9 +380,21 @@ function imageActions(itemEl: HTMLElement, context: LayoutContext, position: Ite
   addDragGrip(actions);
   // Synthesized hover on touch can retarget the first tap to a newly visible button.
   // Only show the toolbar after a tap, outside the image.
+  const avoidSourceButton = (): void => {
+    if (position.row !== 0 || itemEl.hasClass("vml-touch-actions")) return;
+    const source = itemEl.closest(".vml-layout")?.querySelector(".vml-edit-source");
+    if (!source) return;
+    const button = source.getBoundingClientRect();
+    const box = itemEl.getBoundingClientRect();
+    const overlap = box.top < button.bottom && box.right - actions.offsetWidth - 6 < button.right;
+    actions.setCssProps({ "--vml-actions-top": overlap ? `${button.bottom - box.top + 4}px` : "6px" });
+  };
   itemEl.addEventListener("pointerenter", event => {
-    if (event.pointerType === "mouse") itemEl.removeClass("vml-touch-actions");
+    if (event.pointerType !== "mouse") return;
+    itemEl.removeClass("vml-touch-actions");
+    avoidSourceButton();
   });
+  itemEl.addEventListener("focus", avoidSourceButton);
   itemEl.addEventListener("pointerdown", event => {
     if (eventElement(event)?.closest(".vml-image-actions")) return;
     itemEl.toggleClass("vml-touch-actions", event.pointerType === "touch");
@@ -376,8 +409,18 @@ function imageActions(itemEl: HTMLElement, context: LayoutContext, position: Ite
     const width = actions.offsetWidth;
     const centered = box.left + (box.width - width) / 2;
     const left = pane ? Math.max(pane.left, Math.min(centered, pane.right - width)) : centered;
-    actions.setCssProps({ "--vml-actions-left": `${left - box.left}px` });
-    actions.toggleClass("vml-image-actions--below", box.top - (pane?.top ?? 0) < actions.offsetHeight + 24);
+    // The mobile header can still be translated offscreen when the tap brings it back.
+    const header = itemEl.closest(".workspace-leaf")?.querySelector<HTMLElement>(".view-header");
+    const top = Math.max(pane?.top ?? 0, header ? header.offsetTop + header.offsetHeight : 0);
+    const below = box.top - top < actions.offsetHeight + 24;
+    // If both edges are off screen, keep the toolbar in the visible part of the image.
+    const outside = box.bottom + 22;
+    const y = pane && outside + actions.offsetHeight > pane.bottom ? top + 8 : outside;
+    actions.setCssProps({
+      "--vml-actions-left": `${left - box.left}px`,
+      "--vml-actions-below": `${y - box.top}px`,
+    });
+    actions.toggleClass("vml-image-actions--below", below);
     itemEl.focus({ preventScroll: true });
   });
   for (const [label, icon, action] of [
@@ -449,6 +492,7 @@ function setUpItem(root: HTMLElement, itemEl: HTMLElement, position: ItemPositio
       event.preventDefault();
       event.stopPropagation();
       if (deleting) {
+        consumeHeldDelete(itemEl.ownerDocument);
         removeFromLayout(context, position, "delete");
         return;
       }
@@ -603,6 +647,8 @@ function startDrag(
       }
     },
     onEnd(event) {
+      // Restoring the floating toolbar before hit testing would mask the release point.
+      const releasedExit = exit && exitAt(event) === exit ? exit : null;
       stop();
       if (!dragging) {
         return;
@@ -621,8 +667,8 @@ function startDrag(
           });
       } else if (drop) {
         void dropItem(context, source, drop);
-      } else if (exit && exitAt(event) === exit) {
-        removeFromLayout(context, source, exit);
+      } else if (releasedExit) {
+        removeFromLayout(context, source, releasedExit);
       }
     },
     onCancel() {
