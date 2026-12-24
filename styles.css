@@ -1236,24 +1236,30 @@ body.vml-is-dragging * {
   right: -8px;
 }
 
+/* Mirror the column spindle across the 8px gap between rows. */
 .vml-drop-row-before::before,
 .vml-drop-row-after::after {
   background: var(--interactive-accent);
-  border-radius: 2px;
+  clip-path: polygon(
+    0 50%, 12% 28%, 25% 12%, 38% 3%, 50% 0,
+    62% 3%, 75% 12%, 88% 28%, 100% 50%,
+    88% 72%, 75% 88%, 62% 97%, 50% 100%,
+    38% 97%, 25% 88%, 12% 72%
+  );
   content: "";
-  height: 3px;
-  left: 0;
+  height: 8px;
+  inset-inline: 0;
+  pointer-events: none;
   position: absolute;
-  right: 0;
   z-index: 3;
 }
 
 .vml-drop-row-before::before {
-  top: -6px;
+  top: -8px;
 }
 
 .vml-drop-row-after::after {
-  bottom: -6px;
+  bottom: -8px;
 }
 
 /* Internal drag-to-swap target over the text column of the same media+text block. */
