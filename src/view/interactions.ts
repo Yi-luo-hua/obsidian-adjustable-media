@@ -919,6 +919,28 @@ function setUpFrame(root: HTMLElement, context: LayoutContext): void {
   }
 }
 
+// Seek two paused effects directly. Updating an inherited custom property on each move
+// makes Android WebView recalculate styles throughout the media subtree.
+function touchScalePreview(root: HTMLElement, handle: HTMLElement, height: number) {
+  const flow = !root.parentElement?.hasClass("vml-live-preview--wrap");
+  const frame = (scale: number): Keyframe => ({
+    transform: `scale(${scale})`,
+    ...(flow ? { marginBottom: `${height * (scale - 1)}px` } : {}),
+  });
+  // One unit of scale maps to one second. No clock-driven interpolation or easing.
+  const image = root.animate([frame(0), frame(MAX_SCALE)], { duration: MAX_SCALE * 1000, fill: "both" });
+  const grip = handle.animate([{ transform: "scale(0)" }, { transform: `scale(${1 / MIN_SCALE})` }],
+    { duration: 1000 / MIN_SCALE, fill: "both" });
+  image.pause();
+  grip.pause();
+  const update = (scale: number): void => {
+    image.currentTime = scale * 1000;
+    grip.currentTime = 1000 / scale;
+  };
+  update(1);
+  return { update, cancel() { image.cancel(); grip.cancel(); } };
+}
+
 /**
  * Resizes the layout by one of its frame's handles. `box` is what the width applies to, and the
  * pointer moves its edge by `direction` times its own distance: negative for a left edge, two for a
@@ -953,20 +975,20 @@ function resizeBlock(root: HTMLElement, box: HTMLElement, handle: HTMLElement, e
   let next = context.model;
   const touchCorner = edge === "corner" && start.pointerType === "touch" && rowsHeight > 0;
   // Scale the media as one layer. Reserve its changing height without laying out individual images.
-  const preview = touchCorner && !outerColumns;
+  const preview = touchCorner && !outerColumns ? touchScalePreview(root, handle, rowsHeight) : null;
   let releasing = false;
   if (preview) {
     const anchor = direction > 0 ? 1 - 1 / direction : -1 / direction;
     root.setCssProps({
       "--vml-scale-origin": `${anchor * 100}% ${rect.height - rowsHeight}px`,
-      "--vml-scale-height": `${rowsHeight}px`,
     });
     root.addClass("vml-layout--scaling");
   }
   const done = (): void => {
     if (preview) {
+      preview.cancel();
       root.removeClass("vml-layout--scaling");
-      root.setCssProps({ "--vml-scale-origin": "", "--vml-scale-height": "", "--vml-touch-scale": "" });
+      root.setCssProps({ "--vml-scale-origin": "" });
     }
     handle.removeClass("is-active");
     root.removeClass("vml-layout--resizing");
@@ -1001,7 +1023,7 @@ function resizeBlock(root: HTMLElement, box: HTMLElement, handle: HTMLElement, e
         const widest = (outerColumns ? 1 : maxBlockWidth(context.model)) / startWidth;
         const scale = clamp((rect.width + dx) / rect.width, Math.max(MIN_SCALE, minimum / startWidth), Math.min(MAX_SCALE, widest));
         if (preview && !releasing) {
-          root.setCssProps({ "--vml-touch-scale": String(scale) });
+          preview.update(scale);
           return;
         }
         next = scale === 1 ? context.model

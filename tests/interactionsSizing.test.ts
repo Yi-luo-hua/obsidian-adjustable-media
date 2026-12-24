@@ -150,6 +150,13 @@ class MockElement {
   setPointerCapture(): void {}
   releasePointerCapture(): void {}
   hasPointerCapture(): boolean { return false; }
+  animation: { frames: Keyframe[]; currentTime: number; paused: boolean } | null = null;
+  animate(frames: Keyframe[]) {
+    const state = { frames, currentTime: 0, paused: false,
+      pause: () => { state.paused = true; }, cancel: () => { this.animation = null; } };
+    this.animation = state;
+    return state;
+  }
   focus(): void {}
   remove(): void {
     if (!this.parentElement) return;
@@ -656,21 +663,22 @@ test("touch corner follows the initial drag axis and uses the release position",
     doc.dispatch("pointermove", touch(320, 160));
     doc.dispatch("pointercancel", touch(320, 160));
     assert.equal(commits.length, 0);
-    assert.equal(root.props["--vml-touch-scale"], "");
-    assert.equal(root.props["--vml-scale-height"], "");
+    assert.deepEqual([root.animation, corner.animation], [null, null]);
     assert.equal(root.hasClass("vml-layout--scaling"), false);
 
     corner.dispatch("pointerdown", touch(400, 200));
     doc.dispatch("pointermove", touch(x, y));
     assert.equal(root.props["--vml-block-width"], "", "image widths stay fixed during preview");
-    assert.equal(root.props["--vml-scale-height"], "200px");
-    assert.equal(root.props["--vml-touch-scale"], x >= 399 ? "0.95" : "0.975");
+    const scale = x >= 399 ? 0.95 : 0.975;
+    assert.ok(root.animation?.paused && corner.animation?.paused);
+    assert.equal(root.animation.currentTime, scale * 1000);
+    assert.equal(corner.animation.currentTime, 1000 / scale);
+    assert.equal(root.animation.frames[0].marginBottom, "-200px");
     assert.ok(root.hasClass("vml-layout--scaling"));
     doc.dispatch("pointerup", touch(endX, endY));
     await flushMicrotasks();
     assert.equal(root.hasClass("vml-layout--scaling"), false);
-    assert.equal(root.props["--vml-touch-scale"], "");
-    assert.equal(root.props["--vml-scale-height"], "");
+    assert.deepEqual([root.animation, corner.animation], [null, null]);
     assert.equal(commits.length, expected === null ? 0 : 1);
     if (expected !== null) assert.equal(model.modelFromBlock(format.findV2Blocks([latestOpener()!, ...lines.slice(1)])[0]).width, expected);
   }

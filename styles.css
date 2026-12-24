@@ -631,7 +631,6 @@
 }
 
 .vml-live-preview .vml-layout--scaling {
-  transform: scale(var(--vml-touch-scale, 1));
   transform-origin: var(--vml-scale-origin);
   will-change: transform;
   z-index: 10;
@@ -642,14 +641,8 @@
   display: flow-root;
 }
 
-/* A transform alone leaves the original box in flow. Reserve only the preview height. */
-.vml-live-preview:not(.vml-live-preview--wrap) > .vml-layout.vml-layout--scaling {
-  margin-bottom: calc(var(--vml-scale-height) * (var(--vml-touch-scale, 1) - 1));
-}
-
 /* Keep the active grip at finger size, anchored to the moving corner. */
 .vml-layout--scaling > .vml-frame__handle--corner {
-  transform: scale(calc(1 / var(--vml-touch-scale, 1)));
   transform-origin: calc(100% + 2px) calc(100% + 2px);
 }
 
