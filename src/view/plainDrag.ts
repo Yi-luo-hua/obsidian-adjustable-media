@@ -63,8 +63,7 @@ export function plainMediaDrag(app: App): Extension {
       }
       // Excalidraw already owns body gestures for links and opening the drawing.
       if (diagram?.matches(".vml-plain-excalidraw") && !target?.closest(".vml-plain-media__grip")) return;
-      const hold = (diagram !== null || media.closest(PDF_CROP) !== null)
-        && event.pointerType === "touch" && !target?.closest(".vml-plain-media__grip");
+      const hold = event.pointerType === "touch" && !target?.closest(".vml-plain-media__grip");
       if (hold && target?.closest("button, a, input, textarea")) return;
       const info = view.state.field(editorInfoField, false);
       const sourcePath = (info?.file ?? fileOfEditor(app, info?.editor))?.path;
@@ -117,6 +116,8 @@ export function startPlainDrag(app: App, view: EditorView, media: HTMLElement, s
   let drop: DropState | null = null;
   let armed = !hold;
   let timer: number | undefined;
+  const imageHold = hold && initial.embed.kind === "image";
+  let menu: MouseEvent | undefined;
 
   const stop = (): void => {
     if (timer !== undefined) media.win.clearTimeout(timer);
@@ -140,7 +141,11 @@ export function startPlainDrag(app: App, view: EditorView, media: HTMLElement, s
     if (armed && event.touches.length === 1) event.preventDefault();
   };
   const onContextMenu = (event: MouseEvent): void => {
-    if (armed && media.contains(eventElement(event))) { event.preventDefault(); event.stopPropagation(); }
+    if (!armed || !media.contains(eventElement(event))) return;
+    event.preventDefault();
+    event.stopPropagation();
+    // WebView sends contextmenu before release. Keep the original menu for a stationary hold.
+    if (imageHold && !ghost) menu = event;
   };
   const cancel = trackPointer(captureTarget, start, {
     onMove(event) {
@@ -165,6 +170,7 @@ export function startPlainDrag(app: App, view: EditorView, media: HTMLElement, s
       const dragged = ghost !== null;
       stop();
       if (!dragged) {
+        if (menu) media.dispatchEvent(new MouseEvent("contextmenu", menu));
         return;
       }
       swallowNextClick(doc);
@@ -177,7 +183,10 @@ export function startPlainDrag(app: App, view: EditorView, media: HTMLElement, s
   if (hold) {
     doc.addEventListener("touchmove", onTouchMove, { capture: true, passive: false });
     doc.addEventListener("contextmenu", onContextMenu, true);
-    timer = media.win.setTimeout(() => { armed = true; ghost = showGhost(start); }, 350);
+    timer = media.win.setTimeout(() => {
+      armed = true;
+      if (!imageHold) ghost = showGhost(start);
+    }, 350);
   }
   return cancel;
 }

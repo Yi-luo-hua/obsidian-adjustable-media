@@ -387,9 +387,11 @@ function setUpItem(root: HTMLElement, itemEl: HTMLElement, position: ItemPositio
     }
   });
 
-  // Videos keep their controls; touch users move diagrams by a grip and scroll on the diagram body.
+  // A scroll can cross the drag threshold before WebView sends pointercancel.
+  // Touch starts on the grip only, so a swipe never dims or repositions the image.
+  const touchGrip = item.embed.kind === "mermaid" || item.embed.kind === "image";
   let dragFrom = itemEl;
-  if (item.embed.kind === "video" || item.embed.kind === "mermaid" || item.embed.kind === "excalidraw" || item.embed.kind === "web") {
+  if (touchGrip || item.embed.kind === "video" || item.embed.kind === "excalidraw" || item.embed.kind === "web") {
     const grip = itemEl.createDiv({ cls: "vml-handle vml-item__grip", attr: { "aria-label": t("dragHandle"), role: "button" } });
     setIcon(grip, "grip-vertical");
     if (item.embed.kind === "video" || item.embed.kind === "excalidraw" || item.embed.kind === "web") dragFrom = grip;
@@ -430,7 +432,7 @@ function setUpItem(root: HTMLElement, itemEl: HTMLElement, position: ItemPositio
     if (event.button !== 0 || onOtherHandle) {
       return;
     }
-    if (item.embed.kind === "mermaid" && event.pointerType === "touch" && !target?.closest(".vml-item__grip")) return;
+    if (touchGrip && event.pointerType === "touch" && !target?.closest(".vml-item__grip")) return;
     event.preventDefault();
     itemEl.focus({ preventScroll: true });
     startDrag(root, itemEl, dragFrom, position, context, event);
