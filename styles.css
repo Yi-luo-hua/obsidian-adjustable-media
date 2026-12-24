@@ -1210,24 +1210,30 @@ body.vml-is-dragging * {
   width: 100%;
 }
 
+/* Both sides of the 8px column gap point at the same insertion position. */
 .vml-drop-before::before,
 .vml-drop-after::after {
   background: var(--interactive-accent);
-  border-radius: 2px;
-  bottom: 0;
+  clip-path: polygon(
+    50% 0, 72% 12%, 88% 25%, 97% 38%, 100% 50%,
+    97% 62%, 88% 75%, 72% 88%, 50% 100%,
+    28% 88%, 12% 75%, 3% 62%, 0 50%,
+    3% 38%, 12% 25%, 28% 12%
+  );
   content: "";
+  inset-block: 0;
+  pointer-events: none;
   position: absolute;
-  top: 0;
-  width: 3px;
+  width: 8px;
   z-index: 3;
 }
 
 .vml-drop-before::before {
-  left: -6px;
+  left: -8px;
 }
 
 .vml-drop-after::after {
-  right: -6px;
+  right: -8px;
 }
 
 .vml-drop-row-before::before,
