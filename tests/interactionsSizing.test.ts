@@ -365,6 +365,33 @@ async function flushMicrotasks(): Promise<void> {
   }
 }
 
+test("touch swipes leave the image alone while its grip supports cancel and drop", async () => {
+  const { mount, commits } = await createInteractionsHarness();
+  const { root, doc } = mount(["<!-- vml -->", "![[a.png]]", "<!-- /vml -->"]);
+  const row = root.querySelector(".vml-row")!;
+  const item = row.querySelector(".vml-item")!;
+  row.setRect(400, 150);
+  item.setRect(200, 150);
+  const touch = (x: number, y: number, target = item) => pointerEvent(x, y, { pointerType: "touch", target });
+  item.dispatch("pointerdown", touch(50, 50, item.querySelector(".vml-item__media")!));
+  doc.dispatch("pointermove", touch(50, 80));
+  assert.equal(doc.body.hasClass("vml-pointer-tracking"), false);
+  assert.equal(root.hasClass("vml-layout--dragging"), false);
+  doc.dispatch("pointercancel", touch(50, 80));
+
+  const grip = item.querySelector(".vml-item__grip");
+  assert.ok(grip);
+  for (const end of ["pointercancel", "pointerup"]) {
+    item.dispatch("pointerdown", touch(20, 20, grip));
+    doc.dispatch("pointermove", touch(220, 20));
+    assert.ok(row.hasClass("vml-row--positioning"));
+    doc.dispatch(end, touch(220, 20));
+    await flushMicrotasks();
+    assert.equal(row.hasClass("vml-row--positioning"), false);
+    assert.equal(commits.length, end === "pointerup" ? 1 : 0);
+  }
+});
+
 test("only new single-image frames use the intrinsic width, pixel cap or explicit embed width", async () => {
   const { mount, commits } = await createInteractionsHarness();
   const lines = ["![[a.png]]", "<!-- /vml -->"];

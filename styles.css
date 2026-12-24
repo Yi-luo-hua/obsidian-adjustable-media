@@ -997,6 +997,7 @@
   .is-mobile .vml-native-web-grip,
   .is-mobile .vml-layout--interactive .vml-item--web .vml-item__grip,
   .is-mobile .vml-plain-media__grip,
+  .is-mobile .vml-layout--interactive .vml-item--image .vml-item__grip,
   .is-mobile .vml-layout--interactive .vml-item--mermaid .vml-item__grip,
   .is-mobile .vml-layout--interactive .vml-text__grip {
     display: flex;
@@ -1125,8 +1126,16 @@
 }
 
 .vml-plain-media__grip,
+.vml-item--image .vml-item__grip,
 .vml-item--mermaid .vml-item__grip {
   display: none;
+}
+
+@media (any-pointer: coarse) {
+  .vml-layout--interactive .vml-item--image .vml-item__grip {
+    display: flex;
+    opacity: 1;
+  }
 }
 
 .vml-plain-excalidraw > .vml-plain-media__grip {
