@@ -657,17 +657,20 @@ test("touch corner follows the initial drag axis and uses the release position",
     doc.dispatch("pointercancel", touch(320, 160));
     assert.equal(commits.length, 0);
     assert.equal(root.props["--vml-touch-scale"], "");
+    assert.equal(root.props["--vml-scale-height"], "");
     assert.equal(root.hasClass("vml-layout--scaling"), false);
 
     corner.dispatch("pointerdown", touch(400, 200));
     doc.dispatch("pointermove", touch(x, y));
-    assert.equal(root.props["--vml-block-width"], "", "the editor does not reflow during preview");
+    assert.equal(root.props["--vml-block-width"], "", "image widths stay fixed during preview");
+    assert.equal(root.props["--vml-scale-height"], "200px");
     assert.equal(root.props["--vml-touch-scale"], x >= 399 ? "0.95" : "0.975");
     assert.ok(root.hasClass("vml-layout--scaling"));
     doc.dispatch("pointerup", touch(endX, endY));
     await flushMicrotasks();
     assert.equal(root.hasClass("vml-layout--scaling"), false);
     assert.equal(root.props["--vml-touch-scale"], "");
+    assert.equal(root.props["--vml-scale-height"], "");
     assert.equal(commits.length, expected === null ? 0 : 1);
     if (expected !== null) assert.equal(model.modelFromBlock(format.findV2Blocks([latestOpener()!, ...lines.slice(1)])[0]).width, expected);
   }

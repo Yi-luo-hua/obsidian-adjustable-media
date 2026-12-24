@@ -952,18 +952,21 @@ function resizeBlock(root: HTMLElement, box: HTMLElement, handle: HTMLElement, e
 
   let next = context.model;
   const touchCorner = edge === "corner" && start.pointerType === "touch" && rowsHeight > 0;
-  // Keep CodeMirror's widget height stable while dragging. Text columns need live reflow.
+  // Scale the media as one layer. Reserve its changing height without laying out individual images.
   const preview = touchCorner && !outerColumns;
   let releasing = false;
   if (preview) {
     const anchor = direction > 0 ? 1 - 1 / direction : -1 / direction;
-    root.setCssProps({ "--vml-scale-origin": `${anchor * 100}% ${rect.height - rowsHeight}px` });
+    root.setCssProps({
+      "--vml-scale-origin": `${anchor * 100}% ${rect.height - rowsHeight}px`,
+      "--vml-scale-height": `${rowsHeight}px`,
+    });
     root.addClass("vml-layout--scaling");
   }
   const done = (): void => {
     if (preview) {
       root.removeClass("vml-layout--scaling");
-      root.setCssProps({ "--vml-scale-origin": "", "--vml-touch-scale": "" });
+      root.setCssProps({ "--vml-scale-origin": "", "--vml-scale-height": "", "--vml-touch-scale": "" });
     }
     handle.removeClass("is-active");
     root.removeClass("vml-layout--resizing");

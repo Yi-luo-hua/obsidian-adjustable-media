@@ -637,6 +637,16 @@
   z-index: 10;
 }
 
+/* Keep the changing margin inside CodeMirror's measured widget even without bottom padding. */
+.vml-live-preview:not(.vml-live-preview--wrap):has(> .vml-layout--scaling) {
+  display: flow-root;
+}
+
+/* A transform alone leaves the original box in flow. Reserve only the preview height. */
+.vml-live-preview:not(.vml-live-preview--wrap) > .vml-layout.vml-layout--scaling {
+  margin-bottom: calc(var(--vml-scale-height) * (var(--vml-touch-scale, 1) - 1));
+}
+
 /* Keep the active grip at finger size, anchored to the moving corner. */
 .vml-layout--scaling > .vml-frame__handle--corner {
   transform: scale(calc(1 / var(--vml-touch-scale, 1)));
