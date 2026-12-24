@@ -1030,11 +1030,12 @@
   }
 
   .is-mobile .vml-layout--interactive .vml-frame__move {
-    height: 24px;
-    left: calc(50% - 24px);
     opacity: 1;
-    top: 2px;
-    width: 48px;
+  }
+
+  /* Keep the desktop pill on the border with a 44px touch target. */
+  .is-mobile .vml-layout--interactive .vml-frame__move::before {
+    inset: -13px -8px;
   }
 
   .is-mobile .vml-layout--interactive .vml-frame__handle,
@@ -1071,30 +1072,27 @@
     right: auto;
   }
 
+  /* Center the visible dot and its touch target on the same corner. */
   .is-mobile .vml-layout--interactive .vml-frame__handle--corner {
-    background: var(--background-primary);
-    border-radius: 50%;
-    bottom: 2px;
-    box-shadow: var(--shadow-s);
+    bottom: -23px;
     height: 44px;
     left: auto;
-    right: 2px;
+    right: -22px;
+    transform-origin: 50% calc(50% - 1px);
     width: 44px;
     z-index: 6;
   }
 
   .is-mobile .vml-frame__handle--corner::after {
-    bottom: 10px;
     box-sizing: border-box;
-    height: 24px;
-    left: auto;
-    right: 10px;
-    top: auto;
-    width: 24px;
+    height: 16px;
+    left: 14px;
+    top: 14px;
+    width: 16px;
   }
 
   .is-mobile .vml-layout--interactive .vml-frame__handle--corner.vml-frame__handle--mirrored {
-    left: 2px;
+    left: -22px;
     right: auto;
   }
 }
