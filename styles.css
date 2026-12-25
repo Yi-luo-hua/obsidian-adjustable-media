@@ -673,10 +673,11 @@
 }
 
 .vml-row {
+  --vml-row-gap: 8px;
   align-items: flex-start;
   display: flex;
-  gap: 8px;
-  margin: 8px 0;
+  gap: var(--vml-row-gap);
+  margin: var(--vml-row-gap) 0;
   position: relative;
 }
 
@@ -1050,11 +1051,12 @@
   }
 
   .is-mobile .vml-layout--interactive .vml-frame__move {
-    height: 24px;
-    left: calc(50% - 24px);
     opacity: 1;
-    top: 2px;
-    width: 48px;
+  }
+
+  /* Keep the desktop pill on the border with a 44px touch target. */
+  .is-mobile .vml-layout--interactive .vml-frame__move::before {
+    inset: -13px -8px;
   }
 
   .is-mobile .vml-layout--interactive .vml-frame__handle,
@@ -1071,50 +1073,52 @@
     left: 11px;
   }
 
+  /* Center the bars on the frame. Extend the bottom hit area outward so
+     the row-height grip just above it remains reachable. */
   .is-mobile .vml-layout--interactive .vml-frame__handle--right {
-    right: 0;
+    right: -12px;
     width: 24px;
   }
 
   .is-mobile .vml-frame__handle--right::after {
-    left: auto;
-    right: 0;
+    left: 10px;
   }
 
   .is-mobile .vml-layout--interactive .vml-frame__handle--right.vml-frame__handle--mirrored {
-    left: 0;
+    left: -12px;
     right: auto;
   }
 
-  .is-mobile .vml-frame__handle--right.vml-frame__handle--mirrored::after {
-    left: 0;
-    right: auto;
+  .is-mobile .vml-layout--interactive .vml-frame__handle--bottom {
+    bottom: -18px;
+    height: 24px;
   }
 
+  .is-mobile .vml-frame__handle--bottom::after {
+    top: 5px;
+  }
+
+  /* Center the visible dot and its touch target on the same corner. */
   .is-mobile .vml-layout--interactive .vml-frame__handle--corner {
-    background: var(--background-primary);
-    border-radius: 50%;
-    bottom: 2px;
-    box-shadow: var(--shadow-s);
+    bottom: -23px;
     height: 44px;
     left: auto;
-    right: 2px;
+    right: -22px;
+    transform-origin: 50% calc(50% - 1px);
     width: 44px;
     z-index: 6;
   }
 
   .is-mobile .vml-frame__handle--corner::after {
-    bottom: 10px;
     box-sizing: border-box;
-    height: 24px;
-    left: auto;
-    right: 10px;
-    top: auto;
-    width: 24px;
+    height: 16px;
+    left: 14px;
+    top: 14px;
+    width: 16px;
   }
 
   .is-mobile .vml-layout--interactive .vml-frame__handle--corner.vml-frame__handle--mirrored {
-    left: 2px;
+    left: -22px;
     right: auto;
   }
 }
@@ -1239,44 +1243,56 @@ body.vml-is-dragging * {
   width: 100%;
 }
 
+/* Both sides of the column gap point at the same insertion position. */
 .vml-drop-before::before,
 .vml-drop-after::after {
   background: var(--interactive-accent);
-  border-radius: 2px;
-  bottom: 0;
+  clip-path: polygon(
+    50% 0, 72% 12%, 88% 25%, 97% 38%, 100% 50%,
+    97% 62%, 88% 75%, 72% 88%, 50% 100%,
+    28% 88%, 12% 75%, 3% 62%, 0 50%,
+    3% 38%, 12% 25%, 28% 12%
+  );
   content: "";
+  inset-block: 0;
+  pointer-events: none;
   position: absolute;
-  top: 0;
-  width: 3px;
+  width: var(--vml-row-gap);
   z-index: 3;
 }
 
 .vml-drop-before::before {
-  left: -6px;
+  left: calc(-1 * var(--vml-row-gap));
 }
 
 .vml-drop-after::after {
-  right: -6px;
+  right: calc(-1 * var(--vml-row-gap));
 }
 
+/* Mirror the column spindle across the gap between rows. */
 .vml-drop-row-before::before,
 .vml-drop-row-after::after {
   background: var(--interactive-accent);
-  border-radius: 2px;
+  clip-path: polygon(
+    0 50%, 12% 28%, 25% 12%, 38% 3%, 50% 0,
+    62% 3%, 75% 12%, 88% 28%, 100% 50%,
+    88% 72%, 75% 88%, 62% 97%, 50% 100%,
+    38% 97%, 25% 88%, 12% 72%
+  );
   content: "";
-  height: 3px;
-  left: 0;
+  height: var(--vml-row-gap);
+  inset-inline: 20%;
+  pointer-events: none;
   position: absolute;
-  right: 0;
   z-index: 3;
 }
 
 .vml-drop-row-before::before {
-  top: -6px;
+  top: calc(-1 * var(--vml-row-gap));
 }
 
 .vml-drop-row-after::after {
-  bottom: -6px;
+  bottom: calc(-1 * var(--vml-row-gap));
 }
 
 /* Internal drag-to-swap target over the text column of the same media+text block. */
@@ -3132,5 +3148,154 @@ body.vml-is-dragging * {
 
   .vml-print-preview__hint {
     margin-inline-start: 0;
+  }
+}
+
+/* On mobile the focused image owns the controls. Hidden handles have no hit box,
+   including the extra area checked by the corner input guard. */
+.is-mobile .vml-layout--interactive:has(.vml-image-actions):not(:has(.vml-item:focus-within)) :is(.vml-frame__move, .vml-frame__handle),
+.is-mobile .vml-row:has(.vml-image-actions):not(:has(.vml-item:focus-within)) > .vml-row__height-handle,
+.is-mobile .vml-item:has(> .vml-image-actions):not(:focus-within) > .vml-item__width-handle,
+.is-mobile .vml-row:has(.vml-image-actions) > .vml-item:not(:focus-within):not(:has(+ .vml-item:focus-within)) > .vml-item__col-handle {
+  display: none;
+}
+
+.is-mobile .vml-item:not(:focus-within) > .vml-image-actions {
+  visibility: hidden;
+}
+
+/* Keep the layout action opposite the per-image buttons, even before hover. */
+.vml-layout:has(.vml-image-actions) .vml-edit-source {
+  left: 6px;
+  right: auto;
+}
+
+/* Keep all grips in the DOM so pointer capture and layout geometry stay intact. */
+.vml-layout--dragging .vml-handle,
+.vml-layout--dragging .vml-edit-source {
+  visibility: hidden;
+}
+
+/* Image controls belong to the focused or hovered item, independent of row handles. */
+.vml-image-actions {
+  position: absolute;
+  top: var(--vml-actions-top, 6px);
+  right: 6px;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: calc(100% - 8px);
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-m);
+  background: var(--background-primary);
+  box-shadow: var(--shadow-s);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 100ms ease;
+}
+
+.vml-layout--interactive:not(.vml-layout--dragging, .vml-layout--resizing) .vml-item:is(:hover:not(.vml-touch-actions), :focus-within) > .vml-image-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.vml-image-actions .clickable-icon {
+  width: 28px;
+  height: 28px;
+  cursor: pointer;
+}
+
+.vml-image-actions button:last-child:is(:hover, :focus-visible) {
+  color: var(--text-error);
+}
+
+.vml-layout--interactive .vml-item--image:focus {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -2px;
+}
+
+.vml-touch-actions > .vml-image-actions {
+  top: auto;
+  bottom: calc(100% + 22px);
+  left: var(--vml-actions-left, 0px);
+  right: auto;
+  max-width: none;
+  width: max-content;
+  flex-wrap: nowrap;
+  z-index: 8;
+}
+
+.vml-touch-actions > .vml-image-actions--below {
+  top: var(--vml-actions-below, calc(100% + 22px));
+  bottom: auto;
+}
+
+.vml-image-actions > .vml-item__grip {
+  position: static;
+  flex: none;
+  color: var(--text-muted);
+}
+
+.vml-touch-actions .vml-image-actions > .vml-item__grip,
+.vml-touch-actions .vml-image-actions .clickable-icon {
+  width: 44px;
+  height: 44px;
+}
+
+.vml-touch-actions .vml-image-actions .clickable-icon {
+  touch-action: manipulation;
+}
+
+/* Center the insertion line in the gap between the frame and adjacent text. */
+.vml-layout:is(.vml-exit-before, .vml-exit-after) {
+  --vml-exit-gap: calc(12px + var(--vml-frame-stroke));
+}
+
+.vml-layout:is(.vml-exit-before, .vml-exit-after)::before,
+.vml-layout:is(.vml-exit-before, .vml-exit-after)::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  z-index: 5;
+  pointer-events: none;
+  background: var(--interactive-accent);
+}
+
+.vml-layout:is(.vml-exit-before, .vml-exit-after)::before {
+  height: 2px;
+}
+
+.vml-layout:is(.vml-exit-before, .vml-exit-after)::after {
+  content: attr(data-vml-drop-label);
+  width: max-content;
+  margin-inline: auto;
+  padding: 0 8px;
+  border-radius: var(--radius-s);
+  font-size: var(--font-ui-small);
+  line-height: 16px;
+  color: var(--text-on-accent);
+}
+
+.vml-layout.vml-exit-before::before {
+  bottom: calc(100% + var(--vml-exit-gap) - 1px);
+}
+
+.vml-layout.vml-exit-before::after {
+  bottom: calc(100% + var(--vml-exit-gap) - 8px);
+}
+
+.vml-layout.vml-exit-after::before {
+  top: calc(100% + var(--vml-exit-gap) - 1px);
+}
+
+.vml-layout.vml-exit-after::after {
+  top: calc(100% + var(--vml-exit-gap) - 8px);
+}
+
+@media print {
+  .vml-image-actions {
+    display: none;
   }
 }

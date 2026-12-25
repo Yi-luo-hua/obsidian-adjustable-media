@@ -135,6 +135,9 @@ const MESSAGES = {
     zh: "右对齐",
     en: "Align right",
   },
+  deleteImageEmbed: { zh: "删除图片嵌入（保留原文件）", en: "Remove image embed (keep file)" },
+  moveOutAbove: { zh: "移到布局块上方", en: "Move above layout" },
+  moveOutBelow: { zh: "移到布局块下方", en: "Move below layout" },
   moveOut: {
     zh: "移出布局块",
     en: "Move out of layout",

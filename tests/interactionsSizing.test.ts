@@ -25,10 +25,11 @@ interface RectStub {
 class MockDocument {
   listeners = new Map<string, Array<(event: unknown) => void>>();
   body: MockElement;
-  defaultView: { getComputedStyle(el: MockElement): { paddingLeft: string; paddingRight: string } };
+  defaultView: { addEventListener(): void; removeEventListener(): void; getComputedStyle(el: MockElement): { paddingLeft: string; paddingRight: string } };
   constructor() {
     this.body = new MockElement(this, "body");
     this.defaultView = {
+      addEventListener() {}, removeEventListener() {},
       getComputedStyle: (el: MockElement) => ({
         paddingLeft: `${el.paddingLeft}px`,
         paddingRight: `${el.paddingRight}px`,
@@ -50,7 +51,7 @@ class MockDocument {
     for (const fn of [...(this.listeners.get(type) ?? [])]) fn(event);
   }
   querySelectorAll(): MockElement[] { return []; }
-  elementFromPoint(): null { return null; }
+  elementFromPoint(): MockElement | null { return null; }
 }
 
 class MockElement {
@@ -181,6 +182,8 @@ class MockElement {
     }
     return null;
   }
+
+  contains(el: MockElement): boolean { return el === this || this.descendants().includes(el); }
 
   descendants(): MockElement[] {
     return this.children.flatMap(child => [child, ...child.descendants()]);
@@ -386,8 +389,14 @@ test("touch swipes leave the image alone while its grip supports cancel and drop
   assert.equal(root.hasClass("vml-layout--dragging"), false);
   doc.dispatch("pointercancel", touch(50, 80));
 
-  const grip = item.querySelector(".vml-item__grip");
+  const grip = item.querySelector(".vml-image-actions")!.querySelector(".vml-item__grip");
   assert.ok(grip);
+  grip.setRect(44, 44, 0, 0);
+  item.dispatch("pointerdown", touch(20, 20, grip));
+  doc.dispatch("pointermove", touch(30, 32));
+  assert.equal(root.hasClass("vml-layout--dragging"), false);
+  doc.dispatch("pointerup", touch(30, 32));
+  assert.equal(commits.length, 0);
   for (const end of ["pointercancel", "pointerup"]) {
     item.dispatch("pointerdown", touch(20, 20, grip));
     doc.dispatch("pointermove", touch(220, 20));
@@ -1058,4 +1067,114 @@ test("the item menu resets only stored single-item sizing", async () => {
       assert.equal(latestOpener(), '<!-- vml {"v":2,"rows":[{"align":"right"}]} -->');
     }
   }
+});
+
+test("a touch tap selects a narrow image without activating a button or opening the native viewer", async () => {
+  const { mount, commits } = await createInteractionsHarness();
+  const { root, container } = mount(["<!-- vml -->", "![[a.png]] ![[b.png]]", "<!-- /vml -->"]);
+  container.addClass("cm-scroller");
+  container.setRect(320, 600);
+  const item = root.querySelector(".vml-item")!;
+  const actions = item.querySelector(".vml-image-actions")!;
+  Object.assign(actions, { offsetWidth: 140, offsetHeight: 48 });
+  let stopped = false;
+  const tap = pointerEvent(20, 32, { target: item, pointerType: "touch", stopPropagation() { stopped = true; } });
+  item.setRect(60, 40, 4, 12);
+  item.dispatch("pointerdown", tap);
+  item.dispatch("click", tap);
+  assert.ok(stopped);
+  assert.ok(item.hasClass("vml-touch-actions"));
+  assert.ok(actions.hasClass("vml-image-actions--below"));
+  assert.equal(actions.props["--vml-actions-left"], "-4px");
+  item.setRect(60, 40, 260, 120);
+  item.dispatch("click", tap);
+  assert.equal(actions.hasClass("vml-image-actions--below"), false);
+  assert.equal(actions.props["--vml-actions-left"], "-80px");
+  container.addClass("workspace-leaf");
+  Object.assign(container.createDiv({ cls: "view-header" }), { offsetTop: 44, offsetHeight: 44 });
+  item.setRect(60, 40, 260, 102);
+  item.dispatch("click", tap);
+  assert.ok(actions.hasClass("vml-image-actions--below"));
+  item.setRect(60, 900, 260, -100);
+  item.dispatch("click", tap);
+  assert.equal(actions.props["--vml-actions-below"], "196px");
+  item.dispatch("pointerenter", pointerEvent(280, 137, { pointerType: "mouse" }));
+  assert.equal(item.hasClass("vml-touch-actions"), false);
+  assert.equal(commits.length, 0);
+});
+
+test("image actions remove only the selected occurrence in one edit", async () => {
+  const { mount, menuActions, commits } = await createInteractionsHarness();
+  const scene = mount(["<!-- vml -->", "![[a.png|180]] ![[a.png|200]]", "<!-- /vml -->"]);
+  const item = scene.root.querySelector(".vml-item")!;
+  const toolbar = item.querySelector(".vml-image-actions")!;
+  assert.ok(toolbar.children[0].hasClass("vml-item__grip"));
+  const buttons = toolbar.children.slice(1);
+  const press = (extra = {}) => item.dispatch("keydown", pointerEvent(0, 0, { target: item, key: "Delete", ...extra }));
+  press({ repeat: true });
+  press({ isComposing: true });
+  press({ target: buttons[0] });
+  press({ shiftKey: true });
+  scene.root.addClass("vml-layout--dragging");
+  press();
+  scene.root.removeClass("vml-layout--dragging");
+  assert.equal(commits.length, 0);
+
+  press();
+  buttons[1].dispatch("click", pointerEvent(0, 0));
+  item.dispatch("contextmenu", pointerEvent(0, 0));
+  menuActions.get("deleteImageEmbed")!();
+  assert.equal(commits.length, 3);
+  const remaining = ["<!-- vml -->", "![[a.png|200]]", "<!-- /vml -->"];
+  for (const batch of commits) {
+    assert.equal(batch.length, 1);
+    assert.deepEqual(batch[0].replacement, remaining);
+  }
+  buttons[0].dispatch("click", pointerEvent(0, 0));
+  assert.deepEqual(commits.at(-1)![0].replacement, [...remaining, "", "![[a.png|180]]"]);
+});
+
+test("Delete on the last image preserves both text columns", async () => {
+  const { mount, commits } = await createInteractionsHarness();
+  const scene = mount(["<!-- vml -->", "Left", "![[a.png]]", "Right", "<!-- /vml -->"]);
+  const item = scene.root.querySelector(".vml-item")!;
+  item.dispatch("keydown", pointerEvent(0, 0, { target: item, key: "Delete" }));
+  assert.deepEqual(commits[0][0].replacement, ["Left", "", "Right"]);
+});
+
+
+test("holding Delete cannot delete editor text after the image gives up focus", async () => {
+  const { mount, commits } = await createInteractionsHarness();
+  const { root, doc } = mount(["<!-- vml -->", "![[a.png]]", "<!-- /vml -->"]);
+  const item = root.querySelector(".vml-item")!;
+  item.dispatch("keydown", pointerEvent(0, 0, { target: item, key: "Delete" }));
+  let blocked = 0;
+  const repeated = { key: "Delete", repeat: true, preventDefault() { blocked++; }, stopPropagation() {} };
+  doc.dispatch("keydown", repeated);
+  doc.dispatch("keydown", repeated);
+  assert.equal(blocked, 2);
+  assert.equal(commits.length, 1);
+  doc.dispatch("keyup", { key: "Delete" });
+  doc.dispatch("keydown", repeated);
+  assert.equal(blocked, 2);
+});
+
+test("release above an image is checked before the returning touch toolbar can cover it", async () => {
+  const { mount, commits } = await createInteractionsHarness();
+  const { root, doc, container } = mount(["<!-- vml -->", "![[a.png]] ![[b.png]]", "<!-- /vml -->"]);
+  container.addClass("cm-content");
+  const grip = root.querySelector(".vml-item__grip")!;
+  const item = root.querySelector(".vml-item")!;
+  root.setRect(320, 120, 0, 200);
+  grip.setRect(44, 44, 10, 140);
+  doc.elementFromPoint = () => root.hasClass("vml-layout--dragging") ? container : grip;
+  const touch = (x: number, y: number) => pointerEvent(x, y, { pointerType: "touch", target: grip });
+  for (const y of [90, 160]) {
+    item.dispatch("pointerdown", touch(30, 160));
+    doc.dispatch("pointermove", touch(100, 160));
+    assert.ok(root.hasClass("vml-exit-before"));
+    doc.dispatch("pointerup", touch(100, y));
+    assert.equal(commits.length, y === 90 ? 0 : 1);
+  }
+  assert.equal(commits[0][0].replacement[0], "![[a.png]]");
 });

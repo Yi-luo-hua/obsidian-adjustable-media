@@ -248,3 +248,11 @@ test("the editor path makes the same change in one transaction, or none on failu
   assert.deepEqual(applyEditsToEditor(stale, [moved]), { ok: false, reason: "not-found" });
   assert.equal(stale.transactionCount, 0);
 });
+
+test("dragging above preserves the raw embed and keeps the surrounding paragraphs separate", () => {
+  const lines = ["Intro", "<!-- vml -->", "![[a.png|180]] ![[b.png]]", "<!-- /vml -->", "End"];
+  const block = nth(lines, 0);
+  const taken = removeItem(modelFromBlock(block), { row: 0, index: 0 })!;
+  assert.deepEqual(apply(lines, [planMoveOut(block, taken.model, taken.item.embed, { before: "Intro" }, "before")]),
+    ["Intro", "", "![[a.png|180]]", "", "<!-- vml -->", "![[b.png]]", "<!-- /vml -->", "End"]);
+});

@@ -506,20 +506,23 @@ export interface LinesAround {
 }
 
 /**
- * Rewrites the block without the embed and puts the embed on its own line right after it. The embed
+ * Rewrites the block without the embed and puts the embed on its own line above or below it. The embed
  * line is kept a paragraph of its own: a wrapped block sits right on top of the text it wraps, and an
  * embed glued to that text would join its paragraph and take over the float's anchor.
  */
-export function planMoveOut(block: V2Block, model: LayoutModel, embed: V2Embed, around: LinesAround = {}): BlockEdit | null {
+export function planMoveOut(block: V2Block, model: LayoutModel, embed: V2Embed, around: LinesAround = {}, side: "before" | "after" = "after"): BlockEdit | null {
   if (!isEditable(block)) {
     return null;
   }
   const embeds = rowEmbeds(model);
   const rest = embeds.length === 0 ? textLines(block) : blockLines(block, metaFromModel(model), embeds);
   if (embeds.length > 0 && !modelReadsBack(block, metaFromModel(model), embeds, rest)) return null;
-  const head = rest.length > 0 ? [...rest, ""] : isBlankOrEdge(around.before) ? [] : [""];
+  const head = isBlankOrEdge(around.before) ? [] : [""];
   const tail = isBlankOrEdge(around.after) ? [] : [""];
-  return anchored(block, 0, block.lines.length - 1, [...head, ...embed.raw.split("\n"), ...tail]);
+  const media = embed.raw.split("\n");
+  const lines = rest.length === 0 ? [...head, ...media, ...tail]
+    : side === "before" ? [...head, ...media, "", ...rest] : [...rest, "", ...media, ...tail];
+  return anchored(block, 0, block.lines.length - 1, lines);
 }
 
 function isBlankOrEdge(line: string | undefined): boolean {
