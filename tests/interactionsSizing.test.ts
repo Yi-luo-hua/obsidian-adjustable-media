@@ -150,6 +150,13 @@ class MockElement {
   setPointerCapture(): void {}
   releasePointerCapture(): void {}
   hasPointerCapture(): boolean { return false; }
+  animation: { frames: Keyframe[]; currentTime: number; paused: boolean } | null = null;
+  animate(frames: Keyframe[]) {
+    const state = { frames, currentTime: 0, paused: false,
+      pause: () => { state.paused = true; }, cancel: () => { this.animation = null; } };
+    this.animation = state;
+    return state;
+  }
   focus(): void {}
   remove(): void {
     if (!this.parentElement) return;
@@ -364,6 +371,33 @@ async function flushMicrotasks(): Promise<void> {
     await Promise.resolve();
   }
 }
+
+test("touch swipes leave the image alone while its grip supports cancel and drop", async () => {
+  const { mount, commits } = await createInteractionsHarness();
+  const { root, doc } = mount(["<!-- vml -->", "![[a.png]]", "<!-- /vml -->"]);
+  const row = root.querySelector(".vml-row")!;
+  const item = row.querySelector(".vml-item")!;
+  row.setRect(400, 150);
+  item.setRect(200, 150);
+  const touch = (x: number, y: number, target = item) => pointerEvent(x, y, { pointerType: "touch", target });
+  item.dispatch("pointerdown", touch(50, 50, item.querySelector(".vml-item__media")!));
+  doc.dispatch("pointermove", touch(50, 80));
+  assert.equal(doc.body.hasClass("vml-pointer-tracking"), false);
+  assert.equal(root.hasClass("vml-layout--dragging"), false);
+  doc.dispatch("pointercancel", touch(50, 80));
+
+  const grip = item.querySelector(".vml-item__grip");
+  assert.ok(grip);
+  for (const end of ["pointercancel", "pointerup"]) {
+    item.dispatch("pointerdown", touch(20, 20, grip));
+    doc.dispatch("pointermove", touch(220, 20));
+    assert.ok(row.hasClass("vml-row--positioning"));
+    doc.dispatch(end, touch(220, 20));
+    await flushMicrotasks();
+    assert.equal(row.hasClass("vml-row--positioning"), false);
+    assert.equal(commits.length, end === "pointerup" ? 1 : 0);
+  }
+});
 
 test("only new single-image frames use the intrinsic width, pixel cap or explicit embed width", async () => {
   const { mount, commits } = await createInteractionsHarness();
@@ -604,6 +638,50 @@ test("an automatic row previews from its painted height and saves only within th
   scene.doc.dispatch("pointerup", pointerEvent(100, 900));
   await flushMicrotasks();
   assert.equal(latestOpener(), '<!-- vml {"v":2,"rows":[{"height":884}]} -->');
+});
+
+test("touch corner follows the initial drag axis and uses the release position", async () => {
+  for (const [x, y, endX, endY, expected] of [
+    [400, 190, 400, 150, 0.75],
+    [399, 190, 320, 150, 0.75],
+    [390, 198, 320, 100, 0.8],
+    [390, 195, 300, 150, 0.75],
+    [400, 190, 400, 200, null],
+  ] as const) {
+    const { mount, commits, latestOpener } = await createInteractionsHarness();
+    const lines = ["<!-- vml -->", "![[a.png]]", "<!-- /vml -->"];
+    const { container, root, doc } = mount(lines);
+    container.setRect(400, 500);
+    root.setRect(400, 200);
+    root.clientWidth = 400;
+    const row = root.querySelector(".vml-row")!;
+    row.setRect(400, 200);
+    row.querySelector(".vml-item")!.setRect(400, 200);
+    const touch = (x: number, y: number) => pointerEvent(x, y, { pointerType: "touch" });
+    const corner = root.querySelector(".vml-frame__handle--corner")!;
+    corner.dispatch("pointerdown", touch(400, 200));
+    doc.dispatch("pointermove", touch(320, 160));
+    doc.dispatch("pointercancel", touch(320, 160));
+    assert.equal(commits.length, 0);
+    assert.deepEqual([root.animation, corner.animation], [null, null]);
+    assert.equal(root.hasClass("vml-layout--scaling"), false);
+
+    corner.dispatch("pointerdown", touch(400, 200));
+    doc.dispatch("pointermove", touch(x, y));
+    assert.equal(root.props["--vml-block-width"], "", "image widths stay fixed during preview");
+    const scale = x >= 399 ? 0.95 : 0.975;
+    assert.ok(root.animation?.paused && corner.animation?.paused);
+    assert.equal(root.animation.currentTime, scale * 1000);
+    assert.equal(corner.animation.currentTime, 1000 / scale);
+    assert.equal(root.animation.frames[0].marginBottom, "-200px");
+    assert.ok(root.hasClass("vml-layout--scaling"));
+    doc.dispatch("pointerup", touch(endX, endY));
+    await flushMicrotasks();
+    assert.equal(root.hasClass("vml-layout--scaling"), false);
+    assert.deepEqual([root.animation, corner.animation], [null, null]);
+    assert.equal(commits.length, expected === null ? 0 : 1);
+    if (expected !== null) assert.equal(model.modelFromBlock(format.findV2Blocks([latestOpener()!, ...lines.slice(1)])[0]).width, expected);
+  }
 });
 
 test("B1: frame bottom and corner resize scales proportioned rows from rendered height and non-proportioned web-mixed rows from pre-Phase-1 base", async () => {

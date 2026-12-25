@@ -65,7 +65,8 @@ test("standalone grips follow source ownership, including a diagram that becomes
   plugin.destroy(); assert.equal(standalone.grip, null);
 });
 
-async function touchHarness() {
+async function touchHarness(image = false) {
+  let menus = 0;
   const events = new Map<string, Set<(event: unknown) => void>>(), contentEvents = new Map<string, (event: unknown) => void>();
   const timers = new Map<number, () => void>(); let timerId = 0, created = 0, removed = 0, prevented = false;
   const win = { MutationObserver: class { observe() {} disconnect() {} },
@@ -74,15 +75,17 @@ async function touchHarness() {
     addEventListener(name: string, callback: (event: unknown) => void) { if (!events.has(name)) events.set(name, new Set()); events.get(name)!.add(callback); },
     removeEventListener(name: string, callback: (event: unknown) => void) { events.get(name)?.delete(callback); } };
   const diagram = { ownerDocument: doc, win, captured: false,
-    closest(selector: string) { return selector === ".mermaid" ? this : selector === ".workspace-leaf" ? {} : null; },
-    matches: (selector: string) => selector === ".mermaid", instanceOf: () => false, contains: (node: unknown) => node === diagram,
+    closest(selector: string) { return selector === (image ? ".image-embed" : ".mermaid") ? this : selector === ".workspace-leaf" ? {} : null; },
+    matches: (selector: string) => image ? selector.includes(".image-wrapper") : selector === ".mermaid", instanceOf: () => image,
+    dispatchEvent() { menus++; }, contains: (node: unknown) => node === diagram,
     querySelector: (selector: string) => selector === "svg" ? {} : null,
     createEl: () => ({ isConnected: true, parentElement: diagram, addEventListener() {}, remove() {} }),
     addClass() {}, removeClass() {}, addEventListener() {}, removeEventListener() {},
     setPointerCapture() { this.captured = true; }, hasPointerCapture() { return this.captured; }, releasePointerCapture() { this.captured = false; },
   };
   const lines = ["<!-- vml -->", "![[photo.png]]", "<!-- /vml -->", "", "```mermaid", "flowchart LR", "A-->B", "```"];
-  const contentDOM = { ownerDocument: { defaultView: win }, querySelectorAll: () => [diagram],
+  if (image) lines.splice(4, 4, "![[other.png]]");
+  const contentDOM = { ownerDocument: { defaultView: win }, querySelectorAll: () => image ? [] : [diagram],
     addEventListener: (name: string, callback: (event: unknown) => void) => contentEvents.set(name, callback), removeEventListener() {} };
   const view = { contentDOM, dom: { querySelector: () => ({}) }, posAtDOM: () => 0,
     state: { field: () => ({ file: { path: "note.md" } }), doc: { toString: () => lines.join("\n"), lineAt: () => ({ number: 5, from: 0 }) } } };
@@ -92,7 +95,7 @@ async function touchHarness() {
     "./dragGhost.ts": { createDragGhost: () => { created++; return { move() {}, remove() { removed++; } }; } },
     "./interactions.ts": { DRAG_THRESHOLD: 6, clearDropIndicators() {}, findDrop: () => null, swallowNextClick() {} },
     "./obsidianInternals.ts": { fileOfEditor: () => null }, "./messages.ts": { t: () => "Drag" }, "./pointer.ts": { trackPointer }, "./windows.ts": { eventElement: (event: { target: unknown }) => event.target },
-  }, { HTMLImageElement: class {} });
+  }, { HTMLImageElement: class {}, MouseEvent: class {} });
   const plugin = module.plainMediaDrag({})(view);
   const fire = (type: string, x = 100, y = 100): boolean => {
     prevented = false;
@@ -102,7 +105,7 @@ async function touchHarness() {
     else [...events.get(type) ?? []].forEach(callback => callback(event));
     return prevented;
   };
-  return { fire, destroy: () => plugin.destroy(), advance() { const callbacks = [...timers.values()]; timers.clear(); callbacks.forEach(callback => callback()); },
+  return { fire, menus: () => menus, destroy: () => plugin.destroy(), advance() { const callbacks = [...timers.values()]; timers.clear(); callbacks.forEach(callback => callback()); },
     state: () => ({ created, removed, timers: timers.size, listeners: [...events.values()].reduce((sum, callbacks) => sum + callbacks.size, 0), captured: diagram.captured }) };
 }
 
@@ -136,5 +139,35 @@ test("destroying the pane aborts a pending or active diagram hold without a late
     const host = await touchHarness(); host.fire("pointerdown"); if (held) host.advance();
     host.destroy(); host.advance();
     assert.deepEqual(host.state(), { created: held ? 1 : 0, removed: held ? 1 : 0, timers: 0, listeners: 0, captured: false });
+  }
+});
+
+test("standalone images scroll without a preview and drag only after a hold", async () => {
+  const host = await touchHarness(true);
+  host.fire("pointerdown");
+  host.fire("pointermove", 100, 120);
+  host.advance();
+  assert.equal(host.fire("touchmove"), false);
+  assert.equal(host.state().created, 0);
+  host.fire("pointerdown");
+  host.advance();
+  assert.equal(host.fire("touchmove"), true);
+  host.fire("contextmenu");
+  host.fire("pointermove", 100, 130);
+  host.fire("pointerup");
+  assert.equal(host.menus(), 0);
+  assert.deepEqual(host.state(), { created: 1, removed: 1, timers: 0, listeners: 0, captured: false });
+});
+
+test("a stationary image hold restores its menu only on release", async () => {
+  const host = await touchHarness(true);
+  for (const end of ["pointercancel", "pointerup"]) {
+    host.fire("pointerdown");
+    host.advance();
+    assert.equal(host.fire("contextmenu"), true);
+    assert.equal(host.menus(), 0);
+    host.fire(end);
+    assert.equal(host.menus(), end === "pointerup" ? 1 : 0);
+    assert.equal(host.state().created, 0);
   }
 });

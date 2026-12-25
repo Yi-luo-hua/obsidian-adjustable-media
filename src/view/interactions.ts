@@ -387,9 +387,11 @@ function setUpItem(root: HTMLElement, itemEl: HTMLElement, position: ItemPositio
     }
   });
 
-  // Videos keep their controls; touch users move diagrams by a grip and scroll on the diagram body.
+  // A scroll can cross the drag threshold before WebView sends pointercancel.
+  // Touch starts on the grip only, so a swipe never dims or repositions the image.
+  const touchGrip = item.embed.kind === "mermaid" || item.embed.kind === "image";
   let dragFrom = itemEl;
-  if (item.embed.kind === "video" || item.embed.kind === "mermaid" || item.embed.kind === "excalidraw" || item.embed.kind === "web") {
+  if (touchGrip || item.embed.kind === "video" || item.embed.kind === "excalidraw" || item.embed.kind === "web") {
     const grip = itemEl.createDiv({ cls: "vml-handle vml-item__grip", attr: { "aria-label": t("dragHandle"), role: "button" } });
     setIcon(grip, "grip-vertical");
     if (item.embed.kind === "video" || item.embed.kind === "excalidraw" || item.embed.kind === "web") dragFrom = grip;
@@ -430,7 +432,7 @@ function setUpItem(root: HTMLElement, itemEl: HTMLElement, position: ItemPositio
     if (event.button !== 0 || onOtherHandle) {
       return;
     }
-    if (item.embed.kind === "mermaid" && event.pointerType === "touch" && !target?.closest(".vml-item__grip")) return;
+    if (touchGrip && event.pointerType === "touch" && !target?.closest(".vml-item__grip")) return;
     event.preventDefault();
     itemEl.focus({ preventScroll: true });
     startDrag(root, itemEl, dragFrom, position, context, event);
@@ -917,6 +919,28 @@ function setUpFrame(root: HTMLElement, context: LayoutContext): void {
   }
 }
 
+// Seek two paused effects directly. Updating an inherited custom property on each move
+// makes Android WebView recalculate styles throughout the media subtree.
+function touchScalePreview(root: HTMLElement, handle: HTMLElement, height: number) {
+  const flow = !root.parentElement?.hasClass("vml-live-preview--wrap");
+  const frame = (scale: number): Keyframe => ({
+    transform: `scale(${scale})`,
+    ...(flow ? { marginBottom: `${height * (scale - 1)}px` } : {}),
+  });
+  // One unit of scale maps to one second. No clock-driven interpolation or easing.
+  const image = root.animate([frame(0), frame(MAX_SCALE)], { duration: MAX_SCALE * 1000, fill: "both" });
+  const grip = handle.animate([{ transform: "scale(0)" }, { transform: `scale(${1 / MIN_SCALE})` }],
+    { duration: 1000 / MIN_SCALE, fill: "both" });
+  image.pause();
+  grip.pause();
+  const update = (scale: number): void => {
+    image.currentTime = scale * 1000;
+    grip.currentTime = 1000 / scale;
+  };
+  update(1);
+  return { update, cancel() { image.cancel(); grip.cancel(); } };
+}
+
 /**
  * Resizes the layout by one of its frame's handles. `box` is what the width applies to, and the
  * pointer moves its edge by `direction` times its own distance: negative for a left edge, two for a
@@ -949,19 +973,42 @@ function resizeBlock(root: HTMLElement, box: HTMLElement, handle: HTMLElement, e
   });
 
   let next = context.model;
+  const touchCorner = edge === "corner" && start.pointerType === "touch" && rowsHeight > 0;
+  // Scale the media as one layer. Reserve its changing height without laying out individual images.
+  const preview = touchCorner && !outerColumns ? touchScalePreview(root, handle, rowsHeight) : null;
+  let releasing = false;
+  if (preview) {
+    const anchor = direction > 0 ? 1 - 1 / direction : -1 / direction;
+    root.setCssProps({
+      "--vml-scale-origin": `${anchor * 100}% ${rect.height - rowsHeight}px`,
+    });
+    root.addClass("vml-layout--scaling");
+  }
   const done = (): void => {
+    if (preview) {
+      preview.cancel();
+      root.removeClass("vml-layout--scaling");
+      root.setCssProps({ "--vml-scale-origin": "" });
+    }
     handle.removeClass("is-active");
     root.removeClass("vml-layout--resizing");
   };
   handle.addClass("is-active");
   root.addClass("vml-layout--resizing");
 
+  let axis: "x" | "y" | null = null;
   trackPointer(handle, start, {
     onMove(move) {
-      const dx = (move.clientX - start.clientX) * direction;
+      const travelX = move.clientX - start.clientX;
       const dy = move.clientY - start.clientY;
+      // Lock once past touch jitter so diagonal drags cannot flip between two scales.
+      if (touchCorner && !axis) {
+        if (Math.hypot(travelX, dy) < 4) return;
+        axis = Math.abs(dy) > Math.abs(travelX) ? "y" : "x";
+      }
+      const dx = axis === "y" ? rect.width * dy / rowsHeight : travelX * direction;
       // No effective resize must preserve the original sizing mode, including pixel caps.
-      if ((edge === "bottom" ? dy : dx) === 0) {
+      if ((edge === "bottom" ? dy : dx) === 0 && !preview) {
         next = context.model;
       } else if (edge === "right") {
         const width = Math.max(minimum, (rect.width + dx) / available);
@@ -975,12 +1022,18 @@ function resizeBlock(root: HTMLElement, box: HTMLElement, handle: HTMLElement, e
         // The layout's width stays within its limits, so the rows scale by the same factor as it.
         const widest = (outerColumns ? 1 : maxBlockWidth(context.model)) / startWidth;
         const scale = clamp((rect.width + dx) / rect.width, Math.max(MIN_SCALE, minimum / startWidth), Math.min(MAX_SCALE, widest));
+        if (preview && !releasing) {
+          preview.update(scale);
+          return;
+        }
         next = scale === 1 ? context.model
           : scaleRows((outerColumns ? setFrameWidth : setBlockWidth)(context.model, startWidth * scale), scale, singleWidths, 1, renderedRowHeights);
       }
       applySizing(root, next);
     },
-    onEnd() {
+    onEnd(end) {
+      releasing = true;
+      if (touchCorner) this.onMove(end);
       done();
       if (next === context.model) {
         return;
@@ -993,7 +1046,7 @@ function resizeBlock(root: HTMLElement, box: HTMLElement, handle: HTMLElement, e
     },
     onCancel() {
       done();
-      applySizing(root, context.model);
+      if (!preview) applySizing(root, context.model);
     },
   });
 }
