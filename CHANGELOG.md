@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.0 - 2026-12-25
+
+- **Move images out of a layout.** In Live Preview, hover over an image and click the move-out button to place it below the layout. You can also drag it above or below the frame. Tapered markers show where it will land when you rearrange a row or column.
+- **Remove just one embed.** Click the trash button, select the image and press Delete, or use the context menu. The attachment stays in your vault. Moving or removing an image takes one undo to reverse. When the last image leaves a layout, any text in the side column stays in the note.
+- **Scroll and rearrange images by touch.** Swipe over an image to scroll. Tap it to show the toolbar, then drag the six-dot handle to move it. Tap outside to hide the controls or double-tap the image to open it.
+- **Resize by touch.** The layout handles sit on the frame. Corner resizing follows the main direction of your gesture, with smoother previews on Android.
+
 ## 2.1.0 - 2026-12-12
 
 - **Faster image pasting.** With automatic conversion on, screenshots and file batches with a known count become layouts as soon as Obsidian inserts the last attachment. This removes the extra 300 ms wait.
